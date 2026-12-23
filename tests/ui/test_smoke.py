@@ -15,40 +15,7 @@ except ValueError:
 
 from gi.repository import Gtk  # noqa: E402
 
-from tests.ui.harness import iterate_until, make_app, pump, seed_home  # noqa: E402
-
-
-@pytest.fixture(scope="module", autouse=True)
-def _no_host_tools():
-    """The app loads its registry with resolve_tools=True: never spawn go/yarn from a test."""
-    from headroom.core import commands
-    with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(commands, "tool_cache_dir", lambda kind: None)
-        yield
-
-
-@pytest.fixture(scope="module")
-def app(tmp_path_factory):
-    mp = pytest.MonkeyPatch()
-    home = tmp_path_factory.mktemp("home")
-    mp.setenv("HOME", str(home))
-    for v in ("XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"):
-        mp.delenv(v, raising=False)
-    from headroom.core import commands
-    # keep the test inside the fake HOME: no docker/journal/snap probes, no tool commands
-    mp.setattr(commands, "probe", lambda *a, **k: commands.Probe(None))
-    mp.setattr(commands, "docker_accessible", lambda: False)
-    mp.setattr(commands, "which", lambda tool: None)
-    seed_home(str(home))
-    from headroom.core.config import Config
-    cfg = Config.load()
-    a = make_app(cfg)
-    a.home = str(home)
-    yield a
-    a.window.shutdown()
-    a.window.destroy()
-    pump(0.2)
-    mp.undo()
+from tests.ui.harness import iterate_until, pump  # noqa: E402
 
 
 def _dialogs():

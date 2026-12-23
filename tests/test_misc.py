@@ -268,3 +268,18 @@ def test_large_file_roots_default_and_sanitized(home):
     assert config.Config.load()["large_file_roots"] == ["~/a", "/b"]
     write(config.config_path(), json.dumps({"large_file_roots": "~/a"}))
     assert config.Config.load()["large_file_roots"] == ["~"]
+
+
+# ---------------------------------------------------------------- host-independence guard (conftest)
+def test_tool_cache_dir_is_guarded_by_default(monkeypatch):
+    looked_up = []
+    monkeypatch.setattr(commands, "which", lambda t: looked_up.append(t))
+    assert commands.tool_cache_dir("gocache") is None
+    assert looked_up == []                       # the guard stub never reaches the host tools
+
+
+def test_real_tool_cache_dir_fixture_opts_out(real_tool_cache_dir, monkeypatch):
+    looked_up = []
+    monkeypatch.setattr(commands, "which", lambda t: looked_up.append(t))   # still no real spawn
+    assert commands.tool_cache_dir("gocache") is None
+    assert looked_up == ["go"]                   # the real implementation ran

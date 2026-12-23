@@ -1,5 +1,7 @@
 import os
 
+import pytest
+
 from headroom.core import paths
 from headroom.core.paths import SafetyPolicy, is_within
 
@@ -148,3 +150,34 @@ def test_poetry_virtualenvs_are_denied(home, policy):
     assert "deny-list" in policy.check(str(venv)).reason
     assert not policy.check(str(venv / "proj/bin/python"))
     assert policy.check(str(home / ".cache/pypoetry/cache"))
+
+
+# ---------------------------------------------------------------- spec §6.1/§6.2/§6.3: refusals
+@pytest.mark.parametrize("path", ["/tmp/x", "/var/tmp/x", "/var/crash/x", "/tmp/other/deep/x"])
+def test_unprivileged_check_refuses_system_scratch_dirs(policy, path):
+    v = policy.check(path)
+    assert not v and v.reason == "outside the allowed cleaning roots"
+
+
+def test_unprivileged_check_allows_only_the_cursor_sandbox_cache(policy):
+    assert policy.check("/tmp/cursor-sandbox-cache/abc")
+    # the root itself is a directory allow-root and is never removed
+    assert not policy.check("/tmp/cursor-sandbox-cache")
+    # a look-alike sibling is outside
+    assert not policy.check("/tmp/cursor-sandbox-cache-evil/abc")
+
+
+@pytest.mark.parametrize("rel", [".gnupg", ".password-store", "Pictures", "Desktop"])
+def test_home_deny_entries_win_over_an_allow_root(home, rel):
+    pol = SafetyPolicy(extra_roots=[str(home)])
+    for p in (home / rel, home / rel / "sub" / "f"):
+        v = pol.check(str(p))
+        assert not v and v.reason == "protected path (deny-list)", p
+
+
+@pytest.mark.parametrize("path", ["/boot", "/boot/grub/grub.cfg", "/var/cache/debconf",
+                                  "/var/cache/debconf/config.dat"])
+def test_system_deny_entries_win_over_an_allow_root(home, path):
+    pol = SafetyPolicy(extra_roots=["/boot", "/var/cache"])
+    v = pol.check(path)
+    assert not v and v.reason == "protected path (deny-list)"

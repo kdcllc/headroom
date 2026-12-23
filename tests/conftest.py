@@ -10,6 +10,35 @@ if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
 FIXTURES = os.path.join(ROOT, "tests", "fixtures")
+_REAL_LOOKUP: list = []   # the unpatched commands.tool_cache_dir, for opt-outs
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _no_host_tool_lookup():
+    """Host independence: the registry asks ``go env`` / ``yarn cache dir`` where caches live.
+
+    Session-scoped so the module-scoped UI ``app`` fixture is covered too.
+    """
+    from headroom.core import commands
+    real = commands.tool_cache_dir
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(commands, "tool_cache_dir", lambda kind: None)
+        _REAL_LOOKUP.append(real)
+        yield
+
+
+@pytest.fixture
+def real_tool_cache_dir():
+    """Opt out of the host-independence guard (request this fixture to call the real lookup)."""
+
+
+@pytest.fixture(autouse=True)
+def _tool_lookup_opt_out(request, monkeypatch):
+    # tests/test_commands.py tests commands.tool_cache_dir itself (task 10): never guard those
+    if (request.node.fspath.basename == "test_commands.py"
+            or "real_tool_cache_dir" in request.fixturenames):
+        from headroom.core import commands
+        monkeypatch.setattr(commands, "tool_cache_dir", _REAL_LOOKUP[0])
 
 
 @pytest.fixture
@@ -55,3 +84,29 @@ def snapshot(root):
             link = os.readlink(p) if os.path.islink(p) else None
             out[os.path.relpath(p, root)] = (st.st_mode, st.st_size, link, st.st_mtime)
     return out
+
+
+@pytest.fixture(scope="session")
+def app(tmp_path_factory):
+    """The one GTK application of the UI session (an application id registers once per process)."""
+    from tests.ui.harness import make_app, pump, seed_home
+    mp = pytest.MonkeyPatch()
+    home = tmp_path_factory.mktemp("home")
+    mp.setenv("HOME", str(home))
+    for v in ("XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"):
+        mp.delenv(v, raising=False)
+    from headroom.core import commands
+    # keep the test inside the fake HOME: no docker/journal/snap probes, no tool commands
+    mp.setattr(commands, "probe", lambda *a, **k: commands.Probe(None))
+    mp.setattr(commands, "docker_accessible", lambda: False)
+    mp.setattr(commands, "which", lambda tool: None)
+    seed_home(str(home))
+    from headroom.core.config import Config
+    cfg = Config.load()
+    a = make_app(cfg)
+    a.home = str(home)
+    yield a
+    a.window.shutdown()
+    a.window.destroy()
+    pump(0.2)
+    mp.undo()
