@@ -20,7 +20,7 @@ if TYPE_CHECKING:
     from .window import MainWindow
 
 MODES = {
-    "downloads": (_("Downloads"), _("Files in your Downloads folder. Moved to the Trash by default.")),
+    "downloads": (_("Downloads"), ""),  # description follows the user-file method (FinderPage.description)
     "large": (_("Large Files"), _("Files in your large-file folders (Preferences) above the size threshold; "
                                   "AppImages are always listed. "
                                   "Other drives, the Trash and protected folders are skipped.")),
@@ -87,9 +87,10 @@ class FinderPage(Gtk.Box):
             b.connect("clicked", lambda *_a: self._baobab())
             head.append(b)
         self.append(head)
-        d = Gtk.Label(label=desc, xalign=0, wrap=True)
-        d.add_css_class("dim-label")
-        self.append(d)
+        self.desc = Gtk.Label(label=desc, xalign=0, wrap=True)
+        self.desc.add_css_class("dim-label")
+        self.append(self.desc)
+        self.refresh_description()
 
         if mode == "downloads":
             filters = Gtk.Box(spacing=0)
@@ -134,6 +135,17 @@ class FinderPage(Gtk.Box):
         bar.append(self.trash_btn)
         self.append(bar)
         self._update_status()
+
+    def description(self) -> str:
+        if self.mode != "downloads":
+            return MODES[self.mode][1]
+        if self.primary_method() == "delete":
+            return _("Files in your Downloads folder. They are deleted permanently; "
+                     "turn on “Move user files to Trash” in Preferences to use the Trash instead.")
+        return _("Files in your Downloads folder. They are moved to the Trash.")
+
+    def refresh_description(self) -> None:
+        self.desc.set_label(self.description())
 
     def primary_method(self) -> str:
         """Method of the main button: Preferences "Move user files to Trash" (default trash)."""
@@ -283,8 +295,12 @@ class FinderPage(Gtk.Box):
         elif self.found:
             self.status.set_label(_("{n} found · {size}").format(n=len(self.found), size=fmt_size(total)))
         else:
-            self.status.set_label(_("Press Find to search.") if self.mode != "downloads" else
-                                  _("Press Refresh to list your Downloads folder."))
+            if self.mode == "downloads":
+                self.status.set_label(_("Press Refresh to list your Downloads folder."))
+            elif self.mode == "junk":
+                self.status.set_label(_("Add your project folders in Preferences > Paths. Press Find to search."))
+            else:
+                self.status.set_label(_("Press Find to search."))
         self._sync_method()
         has = bool(sel) and not self.window.cleaning
         self.trash_btn.set_sensitive(has)

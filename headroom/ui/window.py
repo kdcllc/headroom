@@ -100,6 +100,8 @@ class MainWindow(Adw.ApplicationWindow):
         self._return_page = "overview"
         self._skip_cleaners: set[str] = set()
 
+        self._toast_head: Adw.Toast | None = None
+        self._toast_pending: list[Adw.Toast] = []
         self.toasts = Adw.ToastOverlay()
         self.set_content(self.toasts)
         outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
@@ -258,6 +260,7 @@ class MainWindow(Adw.ApplicationWindow):
     def show_page(self, key: str) -> None:
         if self.cleaning:
             return
+        self._dismiss_toasts()  # a toast must not cover the new page's action row
         self.content.set_visible_child_name(key)
         row = self.sidebar_rows.get(key)
         if row is not None and self.sidebar.get_selected_row() is not row:
@@ -494,16 +497,18 @@ class MainWindow(Adw.ApplicationWindow):
                 then({k for k, _label in running})
         running_guard(self, [label for _k, label in running], on_result)
 
-    def _build_plan(self, skip: set[str]) -> CleanPlan:
+    def _build_plan(self, skip: set[str], *, with_excludes: bool = True) -> CleanPlan:
+        """Plan of the selection; the Preview builds it without the saved exclusions so unticked rows stay listed."""
         return planner.build_plan(self.selected_results(), dry_run=bool(self.config["dry_run"]),
-                                  excludes=self.config["preview_excludes"], skip_cleaners=skip,
+                                  excludes=self.config["preview_excludes"] if with_excludes else (),
+                                  skip_cleaners=skip,
                                   user_file_method=self.config["user_file_method"])
 
     def on_preview(self) -> None:
         sel = self.selected_results()
 
         def go(skip: set[str]) -> None:
-            plan = self._build_plan(skip)
+            plan = self._build_plan(skip, with_excludes=False)
             if not plan.items:
                 self.toast(_("Nothing to preview"))
                 return
@@ -639,7 +644,7 @@ class MainWindow(Adw.ApplicationWindow):
             toast.set_button_label(_("Undo"))
             toast.set_action_name("win.undo-trash")
             toast.set_timeout(10)
-            self.toasts.add_toast(toast)
+            self._add_toast(toast)
         else:
             self.toast(_("Freed {size} — permanent deletions cannot be undone").format(
                 size=fmt_size(report.freed)))
@@ -663,7 +668,41 @@ class MainWindow(Adw.ApplicationWindow):
 
     # -------------------------------------------------------------------- misc
     def toast(self, text: str) -> None:
-        self.toasts.add_toast(Adw.Toast(title=esc(text)))
+        self._add_toast(Adw.Toast(title=esc(text)))
+
+    def _add_toast(self, toast: Adw.Toast) -> None:
+        """Show *toast*, or hold it until the visible one is gone.
+
+        libadwaita 1.1 crashes when a toast that was queued behind another is dismissed before it
+        was ever shown, so at most one toast is ever handed to the overlay.
+        """
+        if self._toast_head is None:
+            self._show_toast(toast)
+        else:
+            self._toast_pending.append(toast)
+
+    def _show_toast(self, toast: Adw.Toast) -> None:
+        self._toast_head = toast
+        toast.connect("dismissed", self._on_toast_dismissed)
+        self.toasts.add_toast(toast)
+
+    def _on_toast_dismissed(self, _toast: Adw.Toast) -> None:
+        self._toast_head = None
+        if self._toast_pending:
+            GLib.idle_add(self._promote_toast)  # not while the old toast is still current (libadwaita 1.1)
+
+    def _promote_toast(self) -> bool:
+        if self._toast_head is None and self._toast_pending:
+            self._show_toast(self._toast_pending.pop(0))
+        return False
+
+    def live_toasts(self) -> list[Adw.Toast]:
+        return ([self._toast_head] if self._toast_head is not None else []) + self._toast_pending
+
+    def _dismiss_toasts(self) -> None:
+        self._toast_pending.clear()
+        if self._toast_head is not None:
+            self._toast_head.dismiss()
 
     def _save_config(self) -> None:
         try:
@@ -684,6 +723,8 @@ class MainWindow(Adw.ApplicationWindow):
         self.policy.user_excluded = list(self.config["excluded_paths"])
         self.policy.invalidate()
         self.refresh_visibility()
+        for fp in self.finders.values():
+            fp.refresh_description()
 
     def view_log(self, path: str | None) -> None:
         path = path or latest_log()

@@ -427,3 +427,204 @@ def test_finder_buttons_trash_or_permanent(app, monkeypatch, tmp_path):
     assert del_kw["permanent"] is True
     assert [e.action for e in del_plan.items[0].entries] == ["delete"]
     assert f.exists()
+
+
+# ------------------------------------------------------------ task 17a: QA fixes in the UI
+def _synthetic_plan(root, n_files, group="Flow › Rows", commands=()):
+    """A plan of *n_files* distinct-sized file entries (largest first) plus optional command rows."""
+    from headroom.core.models import CleanerDef, CleanPlan, Entry, Option, PlanItem, ScanResult
+    opt = Option(id="q17.rows", label="Rows", description="", rating="safe")
+    cleaner = CleanerDef(id="q17", label="Flow", category="test-only", options=[opt])
+    res = ScanResult(key="q17.rows", option=opt, cleaner=cleaner, label="Rows", size=1000)
+    entries = [Entry(path=f"{root}/f{i:02d}", root=root, kind="file", size=1000 - i) for i in range(n_files)]
+    return CleanPlan([PlanItem(res, entries, [list(c) for c in commands], [])], dry_run=True), \
+        [e.path for e in entries]
+
+
+def _labels(widget):
+    return [w for w in _descendants(widget) if isinstance(w, Gtk.Label)]
+
+
+def _closing(win, plan, excluded):
+    from headroom.ui.preview_dialog import PreviewDialog
+    closed = []
+    dlg = PreviewDialog(win, plan, set(excluded), closed.append)
+    dlg.present()
+    pump(0.3)
+    return dlg, closed
+
+
+def test_preview_excluded_row_stays_listed_and_can_be_reticked(app, tmp_path):
+    win = app.window
+    plan, paths = _synthetic_plan(str(tmp_path), 3, commands=[["true"]])
+    dlg, closed = _closing(win, plan, {paths[1], "true"})  # a command path in the exclusions is ignored
+    try:
+        items = {it.row.path: it for it in dlg.store}
+        locked = [c for c in _descendants(dlg.view) if isinstance(c, Gtk.CheckButton)
+                  and c.get_visible() and not c.get_sensitive()]
+        assert locked, "the command row's checkbox is untoggleable"
+        assert paths[1] in items and not items[paths[1]].included  # listed, unticked
+        assert items[paths[0]].included and items[paths[2]].included
+        assert "1 excluded" in dlg.summary.get_label()
+        cmd = items["true"]
+        assert cmd.included and cmd.row.kind == "command"  # commands are never excludable
+        size_with = dlg.summary.get_label()
+        cb = Gtk.CheckButton(active=True)  # ticking the row again
+        dlg._on_toggle(cb, items[paths[1]])
+        assert items[paths[1]].included and dlg.excluded == {"true"}
+        assert "0 excluded" in dlg.summary.get_label() and dlg.summary.get_label() != size_with
+    finally:
+        dlg.close()
+        pump(0.2)
+    assert closed == [{"true"}]  # re-ticked: removed from the saved exclusions on close
+
+
+def test_preview_excluded_rows_past_limit_stay_listed(app, tmp_path, monkeypatch):
+    from headroom.ui import preview_dialog
+    monkeypatch.setattr(preview_dialog, "LIMIT", 2)
+    win = app.window
+    plan, paths = _synthetic_plan(str(tmp_path), 6)
+    dlg, _closed = _closing(win, plan, {paths[5]})  # the smallest: well past the limit
+    try:
+        listed = {it.row.path: it for it in dlg.store}
+        assert set(listed) == {paths[0], paths[1], paths[5]} and not listed[paths[5]].included
+        more = [lbl.get_label() for lbl in _labels(dlg) if "not listed" in lbl.get_label()]
+        assert len(more) == 1 and "3 more" in more[0]  # only the unlisted, ticked rows
+        assert "1 excluded" in dlg.summary.get_label()
+        from headroom.ui.util import fmt_size
+        ticked_total = sum(e.size for e in plan.items[0].entries if e.path != paths[5])
+        assert fmt_size(ticked_total) in dlg.summary.get_label()  # includes the unlisted rows
+    finally:
+        dlg.close()
+        pump(0.2)
+
+
+def test_preview_is_built_without_saved_exclusions_and_clean_keeps_them(app, monkeypatch):
+    win = app.window
+    win.__dict__.pop("_guard", None)
+    cleaner, rows = _child_rows("alpha")
+    _inject_rows(win, monkeypatch, rows, cleaner)
+    excl = "/home/user/q17-excluded"
+    monkeypatch.setattr(win, "_guard", lambda results, then: then(set()))
+    monkeypatch.setattr(win, "_save_config", lambda: None)
+    monkeypatch.setitem(win.config, "preview_excludes", [excl])
+    seen = {}
+    real = win._build_plan
+
+    def spy(skip, *, with_excludes=True):
+        seen["with_excludes"] = with_excludes
+        return real(skip, with_excludes=with_excludes)
+    monkeypatch.setattr(win, "_build_plan", spy)
+    win.on_preview()
+    pump(0.3)
+    assert seen == {"with_excludes": False}
+    preview = win._preview
+    preview.excluded.add("/new/path")
+    monkeypatch.setattr(win, "_confirm_and_clean",
+                        lambda skip: seen.update(saved=sorted(win.config["preview_excludes"])))
+    preview._on_clean()  # exclusions are saved before Clean runs from inside the Preview
+    pump(0.2)
+    assert seen["saved"] == sorted(["/new/path", excl])
+
+
+def test_downloads_subtitle_follows_user_file_method(app, monkeypatch):
+    win = app.window
+    fp = win.finders["downloads"]
+    monkeypatch.setitem(win.config, "user_file_method", "trash")
+    win.on_preferences_changed()
+    assert "Trash" in fp.desc.get_label() and "permanently" not in fp.desc.get_label()
+    monkeypatch.setitem(win.config, "user_file_method", "delete")
+    win.on_preferences_changed()  # live: no restart
+    text = fp.desc.get_label()
+    assert "permanently" in text and "Move user files to Trash" in text
+    monkeypatch.setitem(win.config, "user_file_method", "trash")
+    win.on_preferences_changed()
+    assert "permanently" not in fp.desc.get_label()
+
+
+def test_preview_group_header_shows_full_label_and_size(app, tmp_path):
+    from headroom.ui.util import fmt_size
+    win = app.window
+    long_group = "A very long cleaner label › " + "a very long option label " * 6
+    plan, _paths = _synthetic_plan(str(tmp_path), 3)
+    plan.items[0].result.cleaner.label = long_group
+    dlg, _closed = _closing(win, plan, set())
+    try:
+        group = dlg.groups.get_item(0)
+        labels = [lbl for lbl in _labels(dlg.view) if lbl.get_label() == group.label]
+        assert labels, "the header shows the full group label, without the size suffix"
+        for lbl in labels:
+            assert not lbl.get_layout().is_ellipsized() and lbl.get_wrap()
+        sizes = [lbl.get_label() for lbl in _labels(dlg.view)]
+        assert fmt_size(group.size) in sizes  # the group's size sits in the Size column
+    finally:
+        dlg.close()
+        pump(0.2)
+
+
+def test_show_page_dismisses_toast_but_new_toast_shows(app):
+    win = app.window
+    win.show_page("overview")
+    pump(0.2)
+    win.toast("covers the action row")
+    pump(0.2)
+    assert len(win.live_toasts()) == 1
+    win.show_page("downloads")
+    pump(0.5)
+    assert win.live_toasts() == []
+    win.toast("raised on the page")
+    pump(0.2)
+    assert [t.get_title() for t in win.live_toasts()] == ["raised on the page"]
+    win.show_page("overview")
+    pump(0.5)
+
+
+def test_project_junk_empty_state_points_to_preferences_paths(app):
+    win = app.window
+    fp = win.finders["junk"]
+    fp.found = []
+    fp._update_status()
+    text = fp.status.get_label()
+    assert "Preferences > Paths" in text and "Press Find to search." in text
+
+
+def test_preview_reticked_row_is_cleaned_and_forgotten(app, monkeypatch, tmp_path):
+    from headroom.core.models import CleanerDef, Entry, Option, ScanResult
+    win = app.window
+    win.__dict__.pop("_guard", None)
+    p = str(tmp_path / "q17-row")
+    opt = Option(id="q17.re", label="Re", description="", rating="safe")
+    cleaner = CleanerDef(id="q17re", label="Flow", category="test-only", options=[opt])
+    res = ScanResult(key="q17.re", option=opt, cleaner=cleaner, label="Re", size=10,
+                     entries=[Entry(path=p, root=str(tmp_path), kind="file", size=10)])
+    _inject_rows(win, monkeypatch, [res], cleaner)
+    monkeypatch.setattr(win, "_guard", lambda results, then: then(set()))
+    monkeypatch.setattr(win, "_save_config", lambda: None)
+    monkeypatch.setitem(win.config, "preview_excludes", [p])
+    assert p not in [e.path for it in win._build_plan(set()).items for e in it.entries]  # excluded now
+    win.on_preview()
+    pump(0.3)
+    preview = win._preview
+    item = next(it for it in preview.store if it.row.path == p)
+    assert not item.included
+    preview._on_toggle(Gtk.CheckButton(active=True), item)
+    seen = {}
+    monkeypatch.setattr(win, "_confirm_and_clean", lambda skip: seen.update(
+        saved=list(win.config["preview_excludes"]),
+        entries=[e.path for it in win._build_plan(skip).items for e in it.entries]))
+    preview._on_clean()
+    pump(0.2)
+    assert p not in seen["saved"] and p in seen["entries"]
+
+
+def test_dismissing_a_promoted_toast_via_show_page_does_not_crash(app):
+    win = app.window
+    win.show_page("overview")
+    pump(0.6)
+    win.toast("A")
+    win.toast("B")
+    win._toast_head.dismiss()
+    win.show_page("downloads")
+    pump(0.6)
+    assert win.live_toasts() == []
+    win.show_page("overview")
