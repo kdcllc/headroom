@@ -1,10 +1,81 @@
+<p align="center"><img src="img/icon.png" alt="Headroom icon" width="96"></p>
+
 # Headroom
 
-A native GTK4 / libadwaita disk-space cleaner for **Ubuntu 22.04 LTS (Jammy)**. It scans editor, Electron and browser caches, developer package caches, logs, old snap revisions, Docker leftovers, the Trash and large files. It shows the real on-disk size of each item, previews exactly what would be removed, and cleans only what you select. Root-only actions go through one polkit prompt and a small helper that accepts only a fixed list of action IDs.
+A native GTK4 / libadwaita disk-space cleaner for **Ubuntu 22.04 LTS (Jammy)**, built for developer machines where editor, browser and package caches quietly eat tens of gigabytes.
+
+[![CI](https://github.com/kdcllc/headroom/actions/workflows/ci.yml/badge.svg)](https://github.com/kdcllc/headroom/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/kdcllc/headroom?include_prereleases)](https://github.com/kdcllc/headroom/releases/latest)
+[![Ubuntu 22.04](https://img.shields.io/badge/ubuntu-22.04%20LTS-E95420?logo=ubuntu&logoColor=white)](#stack-verified-on-this-ubuntu-22045-machine)
+[![GTK4 / libadwaita](https://img.shields.io/badge/GTK4-libadwaita-4A86CF)](https://gnome.pages.gitlab.gnome.org/libadwaita/)
+[![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](LICENSE)
+
+![Stand With Israel](img/IStandWithIsrael.png)
+
+Headroom scans editor, Electron and browser caches, developer package caches, logs, old snap revisions, Docker leftovers, the Trash and large files. It shows the real on-disk size of each item, previews exactly what would be removed, and cleans only what you select. Root-only actions go through one polkit prompt and a small helper that accepts only a fixed list of action IDs.
 
 Project site: <https://kdcllc.github.io/headroom/>
 
 > **Dry run is on by default.** The whole flow (scan → select → preview → confirm → progress → result) runs without changing anything until you switch off **Dry run** in the header bar.
+
+![Headroom overview](site/screenshots/overview.png)
+
+## Features
+
+- **🔍 Real on-disk sizes**: sizes come from allocated blocks with hard links counted once, so the numbers match what you actually get back.
+- **🧹 66 cleaners, 175 options**: VS Code, Cursor and other Electron apps, browsers, JetBrains, pip/uv/Poetry/npm/Yarn/pnpm/Cargo/Go/Maven/Gradle/NuGet/conda caches, Hugging Face models, logs and the journal, APT, old snap revisions, Docker, Flatpak and the Trash. See [docs/CLEANERS.md](docs/CLEANERS.md).
+- **🚦 Safe / Caution / Advanced ratings**: only Safe items whose app is not running are pre-selected; riskier items need extra confirmation.
+- **👀 Preview before cleaning**: every path, size and date, plus the exact command line of any tool command. Search it, untick rows and export the list.
+- **🛡️ Allow-list and deny-list safety**: deletion only below known cache roots; your keys, keyrings, browser profiles, editor settings and documents are never touched.
+- **🔗 No symlink following**: removal is fd-based with `O_NOFOLLOW`, and each entry is re-checked at delete time.
+- **🏃 Running-app detection**: items belonging to a running app are held back; Headroom never kills processes.
+- **🗑️ Trash with Undo**: Downloads, large files and project junk go to the Trash; permanent deletion is a separate, confirmed action.
+- **🔐 One password prompt**: all root actions run through a single `pkexec` call to a stdlib-only helper that accepts fixed action IDs, never paths.
+- **📦 Large files, project junk and Downloads finders**: find `node_modules`, build outputs and big files in the folders you choose.
+- **🧩 Custom cleaners**: add your own JSON cleaners under `~/.config/headroom/cleaners.d/`.
+- **📝 Logs of every run**: one JSONL record per path or command.
+- **🪶 No extra dependencies**: Python standard library plus GI from apt. No pip, no PPAs.
+
+## Table of contents
+
+- [Screenshots](#screenshots)
+- [Quick start](#quick-start)
+- [Defaults chosen for this build](#defaults-chosen-for-this-build)
+- [Install](#install)
+- [Stack](#stack-verified-on-this-ubuntu-22045-machine)
+- [Uninstall](#uninstall)
+- [Using it](#using-it)
+- [Ratings](#ratings)
+- [Safety model](#safety-model)
+- [Adding a custom cleaner](#adding-a-custom-cleaner)
+- [Architecture](#architecture)
+- [Development](#development)
+- [Releases](#releases)
+- [Why not Flatpak or Snap](#why-not-flatpak-or-snap)
+- [Deviations from the spec](#deviations-from-the-spec-all-on-the-safe-side)
+- [What was verified (and what wasn't)](#what-was-verified-and-what-wasnt)
+- [Contributing](#contributing)
+- [License](#license)
+
+## Screenshots
+
+Screenshots are generated from a fictional demo machine (`make screenshots`), so no real paths or sizes appear.
+
+| Category view | Preview |
+|---|---|
+| ![Category view](site/screenshots/category.png) | ![Preview](site/screenshots/preview.png) |
+| **Downloads** | **Project junk** |
+| ![Downloads](site/screenshots/downloads.png) | ![Project junk](site/screenshots/junk.png) |
+
+## Quick start
+
+```sh
+wget https://github.com/kdcllc/headroom/releases/latest/download/headroom_latest_all.deb
+sudo apt install ./headroom_latest_all.deb
+headroom
+```
+
+Press **F5** to scan, review the pre-selected Safe items, open **Preview…**, then switch off **Dry run** and press **Clean…** when you are sure.
 
 ## Defaults chosen for this build
 
@@ -87,6 +158,16 @@ If the helper is not installed, system items show the message *“Install the .d
 The app uses only the standard library plus GI; running processes are found by reading `/proc`. At startup it shows an error dialog if GTK < 4.6 or libadwaita < 1.1. Every widget was checked against the installed 4.6/1.1 typelibs. Two facts from that check shaped the code:
 - In libadwaita 1.1, row titles and subtitles are always parsed as Pango markup (there is no `use-markup` property yet), so all row text is escaped.
 - `Adw.Toast` has no `button-clicked` signal in 1.1, so Undo uses an action (`win.undo-trash`).
+
+## Uninstall
+
+```sh
+sudo apt remove headroom          # .deb install
+make uninstall-user               # per-user install
+sudo make uninstall-helper        # helper installed from a checkout
+```
+
+Your settings and logs stay in `~/.config/headroom/` and `$XDG_STATE_HOME/headroom/`; delete those folders to remove them too.
 
 ## Using it
 
@@ -263,3 +344,27 @@ Headroom has to read and delete other apps' data across `$HOME`, call host tools
 - **A Wayland session.** Only X11 was tested, via Xvfb.
 - **Translations.** No `.po` files yet, and `make pot` needs gettext, which isn't installed on this host, so no `.pot` was produced.
 - **Paths for apps not installed here.** These are Slack, Discord, Teams, Obsidian, Postman, Element, Mattermost, Notion, Spotify, Edge, Chromium, the VS Code snap and Flatpak variants, VSCodium, JetBrains, Android, Unity, Homebrew, conda, Timeshift and Flatpak itself. They follow the documented layouts in the spec, but nothing here confirmed them on disk.
+
+## Contributing
+
+Issues and pull requests are welcome. Before opening a PR:
+
+1. Run `make lint`, `make test` and `make test-ui` (see [Development](#development) and [TESTING.md](TESTING.md)).
+2. Run `make docs` if you changed anything under `data/cleaners/`.
+3. Keep every new cleaner on the safe side: allow-listed roots only, a rating that matches the real side effects, and a test for it.
+
+Merged pull requests publish a release automatically (see [Releases](#releases)).
+
+## License
+
+Headroom is licensed under the [GNU General Public License v3.0 or later](LICENSE).
+
+## Hire me
+
+Please send [email](mailto:info@kingdavidconsulting.com) if you consider to **hire me**.
+
+[![buymeacoffee](https://www.buymeacoffee.com/assets/img/custom_images/orange_img.png)](https://www.buymeacoffee.com/vyve0og)
+
+## Give a Star! :star:
+
+If you like or are using this project to learn or start your solution, please give it a star. Thanks!
