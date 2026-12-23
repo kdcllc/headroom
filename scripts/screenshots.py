@@ -6,11 +6,12 @@
 Nothing of the machine that runs this reaches a PNG:
 
 * Process 1 (this file, no GTK) re-executes itself with an *allowlisted* environment (``HOME`` =
-  a fresh demo directory, ``USER``/``LOGNAME`` = ``alex``, ``LANG=C.UTF-8``, the display and D-Bus
+  a fresh demo directory, ``USER``/``LOGNAME`` = ``alex``, ``LANG=C.UTF-8``, ``MESA_SHADER_CACHE_DIR`` inside the demo directory, the display and D-Bus
   variables, and nothing else), so no ``XDG_*``, tool-cache or other variable reaches ``headroom``
   or ``gi``. It also passes the real HOME, user name, host name and temp prefix to the child as
   ``--forbid`` tokens, for the leak guard only.
-* The child seeds a fictional home (``seed_home`` plus extra caches and downloads), patches every
+* The child seeds a fictional home (realistic cache, download and project names, pinned mtimes, and
+  ``time.time`` starting at ``FAKE_NOW`` so every age is stable), patches every
   source of real data at its use site (disks, processes, tools, Docker, the root helper, removable
   media, the ``/tmp`` system root) and drives the real app in dry-run mode: nothing is deleted.
 * System roots outside HOME are excluded from the shots: ``paths.SYSTEM_USER_ROOTS`` is emptied
@@ -80,7 +81,8 @@ def parent(args) -> int:
     home = os.path.join(demo, "home")
     os.makedirs(home)
     env = {"HOME": home, "USER": FAKE_USER, "LOGNAME": FAKE_USER, "LANG": "C.UTF-8",
-           "PATH": "/usr/bin:/bin", "PYTHONDONTWRITEBYTECODE": "1"}
+           "PATH": "/usr/bin:/bin", "PYTHONDONTWRITEBYTECODE": "1",
+           "MESA_SHADER_CACHE_DIR": os.path.join(demo, "mesa-cache")}
     env.update({k: os.environ[k] for k in ENV_PASS if k in os.environ})
     cmd = [sys.executable, "-B", os.path.abspath(__file__), "--child", "--out", os.path.abspath(args.out),
            "--demo", demo]
@@ -104,7 +106,9 @@ def _fallocate(path: str, size: int) -> None:
         os.close(fd)
 
 
-SEED_MTIME = 1796126400   # 2026-12-01 12:00 UTC: every seeded file and folder, so the shots are stable
+FAKE_NOW = 1_800_000_000   # 2027-01-15 08:00 UTC: ``time.time`` starts here, so ages never drift
+DAY = 86400
+DEFAULT_AGE_DAYS = 45
 
 
 def fictional_size(option_id: str) -> int:
@@ -121,34 +125,69 @@ def is_system_option(option, home: str) -> bool:
                for p in [t.path for t in option.targets] + list(option.probe_paths))
 
 
+MB = 1_000_000
+# (relative path, size, age in days) of fictional files; ages default to DEFAULT_AGE_DAYS
+_H = "3f9a7c2e51d84b06a9c3e7f12b5d8a40c6e91f37"
+DEMO_FILES = (
+    (".config/Cursor/Cache/Cache_Data/f_0001a2", 412, None),
+    (".config/Cursor/CachedData/1.96.2-5c3e652f63e7/main.js", 188, None),
+    (".config/Cursor/CachedData/1.95.3-b2f8d41a9c06/main.js", 142, None),
+    (".config/Cursor/User/globalStorage/state.vscdb", 96, None),
+    (".config/Cursor/User/settings.json", 0.001, None),
+    (".config/Code/GPUCache/data_0", 96, None),
+    (".config/Code/Cache/Cache_Data/f_00b4c1", 251, None),
+    (".config/Code/logs/20261201T093012/main.log", 3, None),
+    (".config/Code/Backups/1733050000000/untitled-1", 0.002, None),
+    (".config/Slack/Cache/Cache_Data/f_0003d9", 140, None),
+    (".config/google-chrome/Default/Cache/Cache_Data/f_00a17e", 330, None),
+    (".cache/pip/http/4/2/d/9/a/42d9a1b7e3c05f68d1a24b97c0e3f5a8", 520, None),
+    (".cache/yarn/v6/npm-lodash-4.17.21-679591c564c3bffaae8454cf0b3df370c3d6911c-integrity/"
+     "node_modules/lodash/lodash.js", 610, None),
+    (".cache/go-build/3f/" + _H + "-d", 275, None),
+    (".cache/thumbnails/normal/c1d2e3f4a5b60718293a4b5c6d7e8f90.png", 64, None),
+    (".cache/mozilla/firefox/k3x9q2ab.default-release/cache2/entries/9F2A6C41D8E07B35A1C4F96E2D83B07A5C1E4F92", 190, None),
+    (".cache/spotify/Data/0a/0a1f4c9e27b3d8506f1a", 38, None),
+    (".npm/_cacache/content-v2/sha512/8f/3a/" + _H + _H[:24], 480, None),
+    (".local/share/Trash/files/photos-2023-backup.tar", 700, None),
+    (".local/share/Trash/info/photos-2023-backup.tar.trashinfo", 0.001, None),
+    (".xsession-errors", 0.05, None),
+    ("Downloads/ubuntu-22.04.5-desktop-amd64.iso", 330, 14),
+    ("Downloads/dataset-2024-q3.zip", 120, 95),
+    ("Downloads/Obsidian-1.7.7.AppImage", 90, 31),
+    ("Downloads/node-v20.18.1-linux-x64.tar.xz", 28, 62),
+    ("Downloads/slack-desktop-4.41.97-amd64.deb", 94, 120),
+    ("Downloads/holiday-photos-2025.zip", 61, 210),
+    ("Downloads/quarterly-report.pdf", 4, 5),
+    # fictional projects with rebuildable folders untouched for a while (Project Junk)
+    ("projects/webshop/package.json", 0.001, 200),
+    ("projects/webshop/node_modules/react/cjs/react.development.js", 420, 200),
+    ("projects/webshop/node_modules/.cache/babel-loader/0a1b2c3d.json", 85, 200),
+    ("projects/webshop/dist/bundle.js", 18, 200),
+    ("projects/rust-tools/Cargo.toml", 0.001, 150),
+    ("projects/rust-tools/target/CACHEDIR.TAG", 0.001, 150),
+    ("projects/rust-tools/target/debug/deps/libserde-8c1f2a.rlib", 910, 150),
+    ("code/ml-notebooks/pyproject.toml", 0.001, 120),
+    ("code/ml-notebooks/.venv/lib/python3.10/site-packages/numpy/core/_multiarray_umath.so", 330, 120),
+    ("code/ml-notebooks/src/__pycache__/train.cpython-310.pyc", 12, 120),
+    ("code/blog-site/package.json", 0.001, 75),
+    ("code/blog-site/.next/cache/webpack/client-production/0.pack", 150, 75),
+)
+
+
 def seed_demo(home: str) -> None:
-    from tests.ui.harness import seed_home
-    seed_home(home)
-    mb = 1_000_000
-    for rel, size in (
-            (".config/Cursor/Cache/Cache_Data/data_1", 412 * mb),
-            (".config/Cursor/CachedData/aaa/f", 188 * mb),
-            (".config/Code/GPUCache/data_0", 96 * mb),
-            (".config/Code/Cache/Cache_Data/data_2", 251 * mb),
-            (".config/Code/logs/20240101/main.log", 3 * mb),
-            (".config/Slack/Cache/Cache_Data/f_0", 140 * mb),
-            (".config/google-chrome/Default/Cache/Cache_Data/f_1", 330 * mb),
-            (".cache/pip/http/abc", 520 * mb),
-            (".cache/yarn/v6/npm-aaa", 610 * mb),
-            (".cache/go-build/aa/obj", 275 * mb),
-            (".cache/thumbnails/normal/a.png", 64 * mb),
-            (".cache/mozilla/firefox/abc.default-release/cache2/entries/x", 190 * mb),
-            (".cache/someapp/blob", 38 * mb),
-            (".npm/_cacache/content-v2/sha512/aa/bb", 480 * mb),
-            (".local/share/Trash/files/old-backup.tar", 700 * mb),
-            ("Downloads/ubuntu-22.04.5-desktop-amd64.iso", 330 * mb),
-            ("Downloads/sample-dataset.zip", 120 * mb),
-            ("Downloads/tool-x86_64.AppImage", 90 * mb)):
-        _fallocate(os.path.join(home, rel), size)
+    """Fictional developer home with realistic cache names (never the ``aaa``/``aa`` test fixtures)."""
+    for rel, mb, _age in DEMO_FILES:
+        _fallocate(os.path.join(home, rel), max(1, int(mb * MB)))
+    with open(os.path.join(home, ".config", "user-dirs.dirs"), "w", encoding="utf-8") as fh:
+        fh.write('XDG_DOWNLOAD_DIR="$HOME/Downloads"\n')
+    ages = {rel: (DEFAULT_AGE_DAYS if age is None else age) for rel, _mb, age in DEMO_FILES}
     for dp, dns, fns in os.walk(home, topdown=False):
-        for name in fns + dns:
-            os.utime(os.path.join(dp, name), (SEED_MTIME, SEED_MTIME), follow_symlinks=False)
-        os.utime(dp, (SEED_MTIME, SEED_MTIME))
+        for name in fns + dns + [""]:
+            path = os.path.join(dp, name) if name else dp
+            rel = os.path.relpath(path, home)
+            days = next((ages[r] for r in ages if r == rel or r.startswith(rel + "/")), DEFAULT_AGE_DAYS)
+            when = FAKE_NOW - days * DAY
+            os.utime(path, (when, when), follow_symlinks=False)
 
 
 class DemoGuard:
@@ -318,6 +357,9 @@ def child(args) -> int:
     window.shutil.which = lambda name: None
     largefiles_view.shutil.which = lambda name: None
 
+    import time
+    t0 = time.monotonic()
+    time.time = lambda: FAKE_NOW + (time.monotonic() - t0)   # still ticks: the harness polls deadlines
     seed_demo(home)
     guard = DemoGuard(args.forbid, os.path.realpath(home))
     guard.demo_home_real = os.path.realpath(home)
@@ -373,6 +415,23 @@ def child(args) -> int:
     shot("overview.png", win)
     win.show_page("Code Editors")
     shot("category.png", win)
+
+    def finder_shot(key: str, name: str, picks: int) -> None:
+        page = win.finders[key]
+        win.show_page(key)
+        if not page.busy and not page.found:
+            page.start()
+        if not iterate_until(lambda: not page.busy and bool(page.found), 30):
+            failures.append(f"{name}: the {key} finder found nothing")
+            return
+        for item in list(page.store)[:picks]:
+            item.checked = True
+        page.store.items_changed(0, len(page.store), len(page.store))
+        page._update_status()
+        shot(name, win)
+
+    finder_shot("downloads", "downloads.png", 2)
+    finder_shot("junk", "junk.png", 2)
     win.show_page("overview")
     win.on_preview()
     pump(0.8)

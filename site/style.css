@@ -17,6 +17,11 @@ h2{font-size:1.5rem;border-bottom:1px solid var(--line);padding-bottom:.3rem}
 .card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:1rem}
 .card h3{margin:.1rem 0 .4rem;font-size:1.05rem}
 .card p{margin:0;color:var(--muted);font-size:.95rem}
+main.wrap{max-width:78rem}
+main>section{max-width:60rem;margin:0 auto}
+main>section#screenshots{max-width:none}
+.gallery{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem}
+@media (max-width:800px){.gallery{grid-template-columns:minmax(0,1fr)}}
 figure{margin:0;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:.75rem}
 figure img{display:block;width:100%;height:auto;border-radius:6px}
 figcaption{margin-top:.5rem;color:var(--muted);font-size:.92rem}

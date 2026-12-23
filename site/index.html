@@ -31,8 +31,8 @@
       <div class="card"><h3>Developer Caches</h3><p>pip, uv, npm, Yarn, pnpm, Go, Cargo, Gradle, Maven, NuGet, conda, Hugging Face and more.</p></div>
       <div class="card"><h3>User Caches</h3><p>Thumbnails, GPU shader caches, font cache, GNOME Tracker, Flatpak app caches and other <code>~/.cache</code> entries.</p></div>
       <div class="card"><h3>System</h3><p>APT packages, the system journal, log files, crash reports, temporary files and Timeshift.</p></div>
-      <div class="card"><h3>Docker</h3><p>Docker leftovers.</p></div>
-      <div class="card"><h3>Snaps &amp; Flatpak</h3><p>Snap packages and Flatpak.</p></div>
+      <div class="card"><h3>Docker</h3><p>Build cache, stopped containers, unused networks, dangling and unused images and unused volumes (volumes are Advanced). Runs as you when you can use the Docker socket, otherwise through the helper.</p></div>
+      <div class="card"><h3>Snaps &amp; Flatpak</h3><p>Disabled snap revisions and downloaded snap blobs, plus unused Flatpak runtimes for your account and the system. Root-only parts go through the one polkit prompt.</p></div>
       <div class="card"><h3>Trash &amp; Desktop</h3><p>The Trash, X session logs, the recent files list, Nautilus metadata and core dumps in Home.</p></div>
     </div>
   </section>
@@ -53,22 +53,30 @@
 
   <section id="screenshots">
     <h2>Screenshots</h2>
-    <p>Generated from a fictional demo machine in dry-run mode; nothing in them comes from a real computer.</p>
-    <div class="grid">
+    <p>Generated from a fictional demo machine in dry-run mode; nothing in them comes from a real computer. Select an image to open it full size.</p>
+    <div class="gallery">
       <figure>
-        <img src="screenshots/overview.png" alt="Headroom overview after a scan: disk usage bars and a list of the largest reclaimable items with Safe and Caution ratings" width="1280" height="800" loading="lazy">
+        <a href="screenshots/overview.png"><img src="screenshots/overview.png" alt="Headroom overview after a scan: disk usage bars and a list of the largest reclaimable items with Safe and Caution ratings" width="1280" height="800" loading="lazy"></a>
         <figcaption>Overview after a scan: disk usage and the largest reclaimable items, each with a rating.</figcaption>
       </figure>
       <figure>
-        <img src="screenshots/category.png" alt="The Code Editors page listing Cursor and Visual Studio Code with checkboxes and reclaimable sizes" width="1280" height="800" loading="lazy">
+        <a href="screenshots/category.png"><img src="screenshots/category.png" alt="The Code Editors page listing Cursor and Visual Studio Code with checkboxes and reclaimable sizes" width="1280" height="800" loading="lazy"></a>
         <figcaption>A category page: one row per app with a checkbox, the reclaimable size and the selected size.</figcaption>
       </figure>
       <figure>
-        <img src="screenshots/preview.png" alt="The Preview dialog listing the paths, sizes, types and dates of everything a clean would act on, grouped by item" width="1000" height="640" loading="lazy">
+        <a href="screenshots/downloads.png"><img src="screenshots/downloads.png" alt="The Downloads page with two files ticked and the Move to Trash and Delete permanently buttons" width="1280" height="800" loading="lazy"></a>
+        <figcaption>Downloads, trash-first: user files are moved to the Trash by default; permanent delete is a separate, confirmed action.</figcaption>
+      </figure>
+      <figure>
+        <a href="screenshots/junk.png"><img src="screenshots/junk.png" alt="The Project Junk page listing node_modules, Rust target, .venv and similar folders from stale projects" width="1280" height="800" loading="lazy"></a>
+        <figcaption>Project Junk: rebuildable folders inside your projects that have been untouched for a while, also moved to the Trash.</figcaption>
+      </figure>
+      <figure>
+        <a href="screenshots/preview.png"><img src="screenshots/preview.png" alt="The Preview dialog listing the paths, sizes, types and dates of everything a clean would act on, grouped by item" width="1000" height="640" loading="lazy"></a>
         <figcaption>Preview lists every path a clean would act on, grouped by item. Nothing has been changed yet.</figcaption>
       </figure>
       <figure>
-        <img src="screenshots/preferences.png" alt="The Preferences window with the Show advanced items, Start in dry-run mode and Move user files to Trash switches" width="900" height="640" loading="lazy">
+        <a href="screenshots/preferences.png"><img src="screenshots/preferences.png" alt="The Preferences window with the Show advanced items, Start in dry-run mode and Move user files to Trash switches" width="900" height="640" loading="lazy"></a>
         <figcaption>Preferences: advanced items, dry-run mode, the Trash for user files and the thresholds.</figcaption>
       </figure>
     </div>

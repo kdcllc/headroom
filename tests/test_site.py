@@ -25,13 +25,20 @@ class Page(HTMLParser):
         self.refs: list[tuple[str, str, str]] = []   # (tag, attr, value)
         self.imgs: list[dict] = []
         self.assets: list[tuple[str, str]] = []      # (kind, url) of loaded resources
+        self.links: list[str | None] = []            # href of each open <a> (None when it has none)
+        self.figures = 0
 
     def handle_starttag(self, tag, attrs):
         a = dict(attrs)
         for attr in ("href", "src"):
             if a.get(attr) is not None:
                 self.refs.append((tag, attr, a[attr]))
+        if tag == "a":
+            self.links.append(a.get("href"))
+        elif tag == "figure":
+            self.figures += 1
         if tag == "img":
+            a["_link"] = self.links[-1] if self.links else None
             self.imgs.append(a)
             self.assets.append(("img", a.get("src") or ""))
         elif tag == "script" and a.get("src") is not None:
@@ -54,8 +61,12 @@ class Page(HTMLParser):
             if tag in self.stack:
                 while self.stack and self.stack.pop() != tag:
                     pass
+            if tag == "a" and self.links:
+                self.links.pop()
             return
         self.stack.pop()
+        if tag == "a" and self.links:
+            self.links.pop()
 
 
 def parse_html(path: str) -> Page:
@@ -105,6 +116,23 @@ def check_html(site: str) -> list[str]:
     return problems
 
 
+def check_gallery(site: str) -> list[str]:
+    """Exactly 6 figures; each gallery image sits in a link to its own full-size PNG."""
+    page = parse_html(os.path.join(site, "index.html"))
+    problems: list[str] = []
+    shots = [i for i in page.imgs if (i.get("src") or "").startswith("screenshots/")]
+    if page.figures != 6 or len(shots) != 6:
+        problems.append(f"gallery has {page.figures} figures and {len(shots)} screenshots (want 6)")
+    for img in shots:
+        if img["_link"] != img["src"]:
+            problems.append(f"<img src={img['src']!r}> is not wrapped in a link to the full-size PNG")
+    names = {os.path.basename(i["src"]) for i in shots}
+    for want in ("downloads.png", "junk.png"):
+        if want not in names:
+            problems.append(f"{want} is missing from the gallery")
+    return problems
+
+
 def check_pngs(site: str) -> list[str]:
     problems: list[str] = []
     shots = os.path.join(site, "screenshots")
@@ -151,7 +179,7 @@ def check_text(site: str) -> list[str]:
     return problems
 
 
-CHECKS = {"html": check_html, "png": check_pngs, "text": check_text}
+CHECKS = {"html": check_html, "gallery": check_gallery, "png": check_pngs, "text": check_text}
 
 
 @pytest.mark.parametrize("name", sorted(CHECKS))
@@ -215,6 +243,28 @@ def test_detects_cdn_script(scratch):
 def test_detects_unbalanced_tags(scratch):
     _edit_index(scratch, "</main>", "")
     assert check_html(scratch)
+
+
+def test_detects_unlinked_gallery_image(scratch):
+    _edit_index(scratch, '<a href="screenshots/downloads.png">', "<a>")
+    assert any("not wrapped in a link" in p for p in check_gallery(scratch))
+
+
+def test_detects_missing_gallery_figure(scratch):
+    _edit_index(scratch, '<figure>', "<div>")
+    _edit_index(scratch, "</figure>", "</div>")
+    assert any("want 6" in p for p in check_gallery(scratch))
+
+
+def test_gallery_is_two_columns_and_wide():
+    css = open(os.path.join(SITE, "style.css"), encoding="utf-8").read()
+    assert "repeat(2,minmax(0,1fr))" in css and "main>section#screenshots{max-width:none}" in css
+
+
+def test_demo_names_are_realistic():
+    src = open(os.path.join(ROOT, "scripts", "screenshots.py"), encoding="utf-8").read()
+    assert "CachedData/1.96.2-" in src and "go-build/3f/" in src
+    assert not re.search(r"CachedData/(aaa|bbb)|go-build/aa/", src)
 
 
 def test_detects_broken_local_link(scratch):
