@@ -27,7 +27,7 @@ class PreferencesWindow(Adw.PreferencesWindow):
         g.add(self._switch(_("Show advanced items"),
                            _("Items with possible data loss; never pre-selected"), "show_advanced"))
         g.add(self._switch(_("Start in dry-run mode"),
-                           _("The whole flow runs but nothing is deleted"), "dry_run"))
+                           _("The whole flow runs but nothing is deleted"), "dry_run_default"))
         row = Adw.ActionRow(title=esc(_("Move user files to Trash")))
         row.set_subtitle(esc(_("For Downloads, large files and project junk. Off = delete permanently.")))
         sw = Gtk.Switch(valign=Gtk.Align.CENTER, active=config["user_file_method"] == "trash")
@@ -60,6 +60,9 @@ class PreferencesWindow(Adw.PreferencesWindow):
                                                _("Never cleaned, never listed by finders."), "excluded_paths")
         self.roots_group = self._path_group(page2, _("Project roots"),
                                             _("Searched by the project-junk finder."), "project_roots")
+        self.large_group = self._path_group(page2, _("Large file folders"),
+                                            _("Searched by the large-files finder (home when empty)."),
+                                            "large_file_roots")
         self.connect("close-request", lambda *_a: (self.on_changed(), False)[1])
 
     # -- helpers -------------------------------------------------------------------

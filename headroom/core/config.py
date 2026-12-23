@@ -11,7 +11,8 @@ from . import paths
 
 DEFAULTS: dict[str, Any] = {
     "first_run": True,
-    "dry_run": True,
+    "dry_run": True,                  # session state (header toggle)
+    "dry_run_default": True,          # stored default; seeds dry_run at launch
     "show_advanced": False,
     "large_file_threshold_mb": 500,
     "workspace_stale_days": 90,
@@ -25,6 +26,7 @@ DEFAULTS: dict[str, Any] = {
     "user_file_method": "trash",      # trash | delete
     "excluded_paths": [],
     "project_roots": ["~"],
+    "large_file_roots": ["~"],
     "preview_excludes": [],
     "docker_builder_all": False,
 }
@@ -73,6 +75,8 @@ class Config(dict):
                 data = {}
         except (OSError, ValueError):
             data = {}
+        if "dry_run" in data and "dry_run_default" not in data:
+            data["dry_run_default"] = data["dry_run"]  # one-time migration: the keys are independent now
         return cls(data, path)
 
     @staticmethod

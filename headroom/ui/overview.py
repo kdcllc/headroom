@@ -99,6 +99,8 @@ class OverviewPage(Gtk.ScrolledWindow):
             go = Gtk.Button(icon_name="go-next-symbolic", valign=Gtk.Align.CENTER)
             go.add_css_class("flat")
             go.set_tooltip_text(_("Show in {cat}").format(cat=r.cleaner.category))
+            go.update_property([Gtk.AccessibleProperty.LABEL],
+                               [_("Show in {cat}").format(cat=r.cleaner.category)])
             go.connect("clicked", lambda _b, cat=r.cleaner.category: self.window.show_page(cat))
             row.add_suffix(go)
             row.set_activatable_widget(go)

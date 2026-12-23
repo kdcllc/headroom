@@ -299,3 +299,46 @@ def test_cancel_mid_tree_stops_within_bounded_entries(home, policy, tmp_path):
     assert rep.items[0].deleted == len(calls) and rep.items[0].freed > 0
     assert len(os.listdir(home / ".cache/app/big")) >= 290   # the rest is untouched
     assert any(r.get("result") == "cancelled" for r in read_log(log.path))
+
+
+# ---------------------------------------------------- user content: Trash by default (G-01)
+def _finder_rows(path, method="delete"):
+    from headroom.core.models import Entry
+    opt = Option(id="finder.downloads", label="Downloads", description="", rating="caution", method=method)
+    c = CleanerDef(id="finder", label="Downloads", category="Finder", options=[opt])
+    e = Entry(path=str(path), root=str(path.parent), kind="file", size=10, action="delete")
+    return [ScanResult(key=str(path), option=opt, cleaner=c, label=path.name, entries=[e], size=10)]
+
+
+def test_planner_trashes_user_content_unless_permanent(home):
+    f = home / "Downloads/a.iso"
+    write(f, b"x" * 10)
+    rows = _finder_rows(f)
+    assert planner.build_plan(rows, dry_run=False).items[0].entries[0].action == "trash"
+    assert planner.build_plan(rows, dry_run=False, permanent=True).items[0].entries[0].action == "delete"
+    assert planner.build_plan(rows, dry_run=False,
+                              user_file_method="delete").items[0].entries[0].action == "delete"
+    assert rows[0].entries[0].action == "delete"  # the scan result itself is never mutated
+
+
+def test_deleter_trashes_downloads_entry_even_from_a_delete_plan(home, policy):
+    f = home / "Downloads/b.iso"
+    write(f, b"x" * 10)
+    from headroom.core.models import CleanPlan, PlanItem
+    rows = _finder_rows(f)
+    trashed = []
+    plan = CleanPlan([PlanItem(rows[0], rows[0].entries, [], [])], dry_run=False)  # bypasses the planner
+    rep = Deleter(policy, dry_run=False, trash_func=lambda p: trashed.append(p)).run(plan)
+    assert trashed == [str(f)] and rep.items[0].status != "failed"
+    assert f.exists()  # the injected trash function did not delete it: no permanent delete happened
+
+
+def test_deleter_allow_permanent_deletes_downloads_entry(home, policy):
+    f = home / "Downloads/c.iso"
+    write(f, b"x" * 10)
+    from headroom.core.models import CleanPlan, PlanItem
+    rows = _finder_rows(f)
+    plan = CleanPlan([PlanItem(rows[0], rows[0].entries, [], [])], dry_run=False)
+    Deleter(policy, dry_run=False, allow_permanent=True,
+            trash_func=lambda p: pytest.fail("must not trash")).run(plan)
+    assert not f.exists()

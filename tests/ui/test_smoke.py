@@ -169,3 +169,294 @@ def test_running_row_not_preselected(app, monkeypatch):
         win.select_all_safe()
         assert win.selected == {idle_row.key}
     win.update_totals()
+
+
+# ------------------------------------------------------------------ task 13: UI conformance
+def _busy_proc():
+    from headroom.core import procs
+    return procs.ProcInfo(1234, "busyapp", "/usr/bin/busyapp", ["busyapp"], "", os.getuid())
+
+
+def _inject_rows(win, monkeypatch, rows, cleaner):
+    for name in ("results", "by_cleaner", "running", "seen_keys", "selected"):
+        monkeypatch.setattr(win, name, type(getattr(win, name))())
+    win._on_cleaner(cleaner, rows, False)
+    win.selected = {r.key for r in rows}
+
+
+def test_preview_clean_reruns_running_guard(app, monkeypatch):
+    from headroom.core import procs
+    from headroom.ui import window
+    win = app.window
+    win.__dict__.pop("_guard", None)  # an earlier test replaces the guard on the shared instance
+    cleaner, rows = _child_rows("busyapp")
+    _inject_rows(win, monkeypatch, rows, cleaner)
+    monkeypatch.setattr(window.procs, "iter_procs", lambda *a, **k: iter([]))
+    win.on_preview()
+    pump(0.3)
+    preview = win._preview
+    assert preview.get_visible()
+    # an app started while Preview is open
+    monkeypatch.setattr(window.procs, "iter_procs", lambda *a, **k: iter([_busy_proc()]))
+    asked = []
+    monkeypatch.setattr(window, "running_guard", lambda parent, apps, cb: (asked.append(apps), cb("cancel")))
+    preview._on_clean()
+    pump(0.3)
+    assert asked == [["busyapp"]]
+    assert not _dialogs()  # cancelled: no confirmation, nothing cleaned
+    assert not win.cleaning
+    assert procs.is_running  # keep the import used
+
+
+def test_preview_is_grouped_and_collapsible(app, monkeypatch):
+    win = app.window
+    win.__dict__.pop("_guard", None)
+    monkeypatch.setattr(win, "_guard", lambda results, then: then(set()))
+    win.refresh_visibility()
+    file_keys = [k for k, r in win.results.items() if r.entries and r.rating == "safe"]
+    win.set_selected(list(win.selected), False)
+    win.set_selected(file_keys, True)
+    win.on_preview()
+    pump(0.3)
+    preview = win._preview
+    n_groups, n_rows = preview.groups.get_n_items(), preview.store.get_n_items()
+    assert n_groups >= 2 and n_rows >= n_groups
+    assert preview.tree.get_n_items() == n_groups + n_rows  # groups start expanded
+    first = preview.tree.get_row(0)
+    assert first.is_expandable() and first.get_item().label
+    first.set_expanded(False)
+    assert preview.tree.get_n_items() == n_groups + n_rows - len(first.get_item().items)
+    # search narrows the rows inside the groups
+    preview.search.set_text("Cache_Data")
+    pump(0.3)
+    assert preview.tree.get_n_items() < n_groups + n_rows
+    preview.close()
+    pump(0.2)
+
+
+def test_dry_run_default_seeds_session(app, tmp_path):
+    from headroom.core.config import Config
+    from headroom.ui.window import MainWindow
+    cfg = Config({"dry_run_default": True, "dry_run": False}, path=str(tmp_path / "c.json"))
+    assert cfg["dry_run"] is False
+    win = MainWindow(app, cfg)
+    try:
+        assert cfg["dry_run"] is True and win.dry_toggle.get_active()
+        win.dry_toggle.set_active(False)  # the header toggle changes only the session key
+        assert cfg["dry_run"] is False and cfg["dry_run_default"] is True
+    finally:
+        win.shutdown()
+        win.destroy()
+
+
+def _descendants(w):
+    child = w.get_first_child()
+    while child is not None:
+        yield child
+        yield from _descendants(child)
+        child = child.get_next_sibling()
+
+
+def test_preferences_switch_binds_dry_run_default(app):
+    from gi.repository import Adw
+
+    from headroom.ui.preferences import PreferencesWindow
+    win = app.window
+    prefs = PreferencesWindow(win, win.config, lambda: None)
+    try:
+        row = next(w for w in _descendants(prefs) if isinstance(w, Adw.ActionRow)
+                   and w.get_title() == "Start in dry-run mode")
+        sw = next(w for w in _descendants(row) if isinstance(w, Gtk.Switch))
+        session, stored = win.config["dry_run"], win.config["dry_run_default"]
+        sw.set_active(not stored)
+        assert win.config["dry_run_default"] is (not stored)
+        assert win.config["dry_run"] is session  # the session key is untouched
+        sw.set_active(stored)
+    finally:
+        prefs.destroy()
+
+
+def test_location_shows_root_value_detail():
+    from headroom.core.models import CleanerDef, Option, ScanResult
+    from headroom.ui.category_view import describe_location
+    for oid, detail in (("snap.retain", "Currently keeping 2 revisions"),
+                        ("timeshift.info", "3 snapshots on /dev/sda1")):
+        opt = Option(id=oid, label="x", description="", rating="safe", report_only=True)
+        c = CleanerDef(id="c", label="C", category="System", options=[opt])
+        r = ScanResult(key=oid, option=opt, cleaner=c, label="x", detail=detail)
+        assert describe_location(r) == detail
+
+
+def test_info_text_notes_running_row():
+    from headroom.ui.category_view import info_text
+    cleaner, (busy,) = _child_rows("busyapp", running_now=True)
+    text = info_text(busy)
+    assert "must be closed" in text and "running now" in text
+    _c, (idle_row,) = _child_rows("idleapp")
+    assert "must be closed" in info_text(idle_row) and "running now" not in info_text(idle_row)
+
+
+def test_large_files_page_texts_and_roots(app, tmp_path, monkeypatch):
+    from headroom.core import largefiles
+    from headroom.core.largefiles import Found
+    from headroom.ui import largefiles_view
+    desc = largefiles_view.MODES["large"][1]
+    assert "AppImage" in desc and "above the size threshold (Preferences)." not in desc
+    f = Found("/x/tool.AppImage", "/x", 1, 1, 0.0, "file", category="AppImage")
+    monkeypatch.setattr(largefiles, "category_label", lambda c: f"translated:{c}")
+    assert largefiles_view.type_text(f) == "translated:AppImage"
+    win = app.window
+    fp = win.finders["large"]
+    sub = tmp_path / "bigroot"
+    sub.mkdir()
+    win.config.set("large_file_roots", [str(sub)])
+    fp.start()
+    assert iterate_until(lambda: not fp.busy, 15)
+    assert fp.roots == [str(sub)]
+    win.config.set("large_file_roots", [])
+    fp.start()
+    assert iterate_until(lambda: not fp.busy, 15)
+    assert fp.roots == [os.path.realpath(app.home)]
+    win.config.set("large_file_roots", ["~"])
+
+
+def test_sidebar_sizes_for_overview_and_finders(app):
+    win = app.window
+    fp = win.finders["downloads"]
+    win.show_page("downloads")
+    fp.start()
+    assert iterate_until(lambda: not fp.busy and fp.found, 15)
+    assert win.sidebar_sizes["downloads"].get_label()
+    win.start_scan()
+    assert iterate_until(lambda: not win.scanning, 60)
+    assert win.sidebar_sizes["overview"].get_label()
+
+
+def test_overview_go_button_has_accessible_label(app, monkeypatch):
+    labels = []
+    orig = Gtk.Button.update_property
+
+    def spy(self, props, values):
+        labels.extend(values)
+        return orig(self, props, values)
+    monkeypatch.setattr(Gtk.Button, "update_property", spy)
+    win = app.window
+    win.overview.update(list(win.results.values()))
+    assert any(str(v).startswith("Show in ") for v in labels)
+
+
+def test_worker_budget_caps_scan_and_jobs(app, monkeypatch):
+    import threading
+
+    from headroom.ui import window
+    b = window.WorkerBudget(4)
+    assert b.acquire(3) == 3 and b.acquire(3) == 1
+    b.release(4)
+    win = app.window
+    seen = {}
+
+    def fake_scan(reg, ctx, **kw):
+        seen["workers"] = kw["max_workers"]
+        free = 0
+        while win.budget._sem.acquire(blocking=False):
+            free += 1
+        win.budget.release(free)
+        seen["free"] = free
+    monkeypatch.setattr(window.scanner, "scan", fake_scan)
+    win.start_scan()
+    assert iterate_until(lambda: not win.scanning, 30)
+    # the coordinator holds one slot: coordinator + pool + free == 4, no nested pool beyond it
+    assert seen["workers"] <= 3 and 1 + seen["workers"] + seen["free"] == 4
+    lock, live, peak = threading.Lock(), [0], [0]
+
+    def job():
+        with lock:
+            live[0] += 1
+            peak[0] = max(peak[0], live[0])
+        pump_wait = threading.Event()
+        pump_wait.wait(0.05)
+        with lock:
+            live[0] -= 1
+    done = threading.Event()
+    for _i in range(10):
+        win.submit(job)
+    win.submit(done.set)
+    assert iterate_until(done.is_set, 10)
+    assert peak[0] <= 4
+
+
+def _record_deleters(monkeypatch):
+    from headroom.core.models import CleanReport
+    from headroom.ui import window
+    made = []
+
+    class FakeDeleter:
+        def __init__(self, policy, **kw):
+            made.append(kw)
+
+        def run(self, plan, on_item=None):
+            return CleanReport(dry_run=True)
+    monkeypatch.setattr(window, "Deleter", FakeDeleter)
+    return made
+
+
+def _run_clean(win, plan, **kw):
+    win.clean_plan(plan, **kw)
+    assert iterate_until(lambda: not win.cleaning, 15)
+
+
+def test_category_clean_does_not_allow_permanent(app, monkeypatch):
+    from headroom.core.models import CleanPlan
+    win = app.window
+    made = _record_deleters(monkeypatch)
+    monkeypatch.setitem(win.config, "user_file_method", "trash")
+    _run_clean(win, CleanPlan([], dry_run=True))
+    assert made[-1]["allow_permanent"] is False
+    monkeypatch.setitem(win.config, "user_file_method", "delete")
+    _run_clean(win, CleanPlan([], dry_run=True))
+    assert made[-1]["allow_permanent"] is True
+
+
+def test_trash_fallback_delete_answer_allows_permanent(app, monkeypatch, tmp_path):
+    from headroom.core.models import CleanReport, Entry
+    from headroom.ui import window
+    win = app.window
+    made = _record_deleters(monkeypatch)
+    monkeypatch.setitem(win.config, "user_file_method", "trash")
+    monkeypatch.setattr(window, "ask", lambda parent, heading, body, accept, cb, **k: cb())
+    e = Entry(path=str(tmp_path / "x.iso"), root=str(tmp_path), kind="file", size=5)
+    win._offer_delete_instead(CleanReport(dry_run=False, trash_failed=[e]), win.policy, None)
+    assert iterate_until(lambda: made and not win.cleaning, 15)
+    assert made[-1]["allow_permanent"] is True
+    assert e.action == "delete"
+
+
+def test_finder_buttons_trash_or_permanent(app, monkeypatch, tmp_path):
+    from headroom.core.largefiles import Found
+    from headroom.ui import largefiles_view
+    win = app.window
+    fp = win.finders["downloads"]
+    f = tmp_path / "big.iso"
+    f.write_bytes(b"x" * 10)
+    found = Found(str(f), str(tmp_path), 10, 10, 0.0, "file", category="ISO image")
+    item = largefiles_view.FoundItem(found)
+    item.checked = True
+    saved = fp.found
+    fp.found = [found]
+    fp.store.append(item)
+    calls = []
+    monkeypatch.setattr(win, "clean_plan", lambda plan, **kw: calls.append((plan, kw)))
+    monkeypatch.setattr(largefiles_view, "confirm_clean", lambda parent, plan, run: run())
+    monkeypatch.setitem(win.config, "user_file_method", "trash")
+    try:
+        fp.trash_btn.emit("clicked")
+        fp.delete_btn.emit("clicked")
+    finally:
+        fp.store.remove(fp.store.get_n_items() - 1)
+        fp.found = saved
+    (trash_plan, trash_kw), (del_plan, del_kw) = calls
+    assert trash_kw["permanent"] is False
+    assert [e.action for e in trash_plan.items[0].entries] == ["trash"]
+    assert del_kw["permanent"] is True
+    assert [e.action for e in del_plan.items[0].entries] == ["delete"]
+    assert f.exists()

@@ -243,3 +243,28 @@ def test_pycache_junk_rated_safe_others_caution(home):
     rated = {r.label: r.rating for r in largefiles.to_results(items, "trash", "Project Junk")}
     assert rated == {"__pycache__": "safe", "node_modules": "caution", ".venv": "caution",
                      "venv": "caution", "target": "caution"}
+
+
+# ---------------------------------------------------------------- dry-run default, large-file roots
+def test_dry_run_default_migrates_from_stored_dry_run(home):
+    write(config.config_path(), json.dumps({"dry_run": False}))
+    c = config.Config.load()
+    assert c["dry_run_default"] is False and c["dry_run"] is False
+
+
+def test_dry_run_default_fresh_is_true(home):
+    assert config.Config.load()["dry_run_default"] is True
+
+
+def test_dry_run_keys_independent_after_migration(home):
+    write(config.config_path(), json.dumps({"dry_run": False, "dry_run_default": True}))
+    c = config.Config.load()
+    assert c["dry_run_default"] is True and c["dry_run"] is False
+
+
+def test_large_file_roots_default_and_sanitized(home):
+    assert config.Config.load()["large_file_roots"] == ["~"]
+    write(config.config_path(), json.dumps({"large_file_roots": ["~/a", 3, None, "/b"]}))
+    assert config.Config.load()["large_file_roots"] == ["~/a", "/b"]
+    write(config.config_path(), json.dumps({"large_file_roots": "~/a"}))
+    assert config.Config.load()["large_file_roots"] == ["~"]

@@ -21,7 +21,8 @@ if TYPE_CHECKING:
 
 MODES = {
     "downloads": (_("Downloads"), _("Files in your Downloads folder. Moved to the Trash by default.")),
-    "large": (_("Large Files"), _("Files in your home folder above the size threshold (Preferences). "
+    "large": (_("Large Files"), _("Files in your large-file folders (Preferences) above the size threshold; "
+                                  "AppImages are always listed. "
                                   "Other drives, the Trash and protected folders are skipped.")),
     "junk": (_("Project Junk"), _("Rebuildable folders inside your projects: node_modules, Rust target, "
                                   ".venv, build/dist, __pycache__ and similar, untouched for a while.")),
@@ -45,6 +46,11 @@ class FoundItem(GObject.Object):
         super().__init__()
         self.found = found
         self.checked = False
+
+
+def type_text(f: largefiles.Found) -> str:
+    """Type column text: the translated label, not the raw category key."""
+    return largefiles.category_label(f.category)
 
 
 def _cmp(a, b) -> int:
@@ -124,10 +130,21 @@ class FinderPage(Gtk.Box):
         bar.append(self.delete_btn)
         self.trash_btn = Gtk.Button(label=_("Move to Trash"))
         self.trash_btn.add_css_class("suggested-action")
-        self.trash_btn.connect("clicked", lambda *_a: self._remove("trash"))
+        self.trash_btn.connect("clicked", lambda *_a: self._remove(self.primary_method()))
         bar.append(self.trash_btn)
         self.append(bar)
         self._update_status()
+
+    def primary_method(self) -> str:
+        """Method of the main button: Preferences "Move user files to Trash" (default trash)."""
+        return "delete" if self.window.config["user_file_method"] == "delete" else "trash"
+
+    def _sync_method(self) -> None:
+        perm = self.primary_method() == "delete"
+        self.trash_btn.set_label(_("Delete permanently…") if perm else _("Move to Trash"))
+        for cls, on in (("destructive-action", perm), ("suggested-action", not perm)):
+            (self.trash_btn.add_css_class if on else self.trash_btn.remove_css_class)(cls)
+        self.delete_btn.set_visible(not perm)
 
     # -- columns --------------------------------------------------------------
     def _columns(self) -> None:
@@ -180,7 +197,7 @@ class FinderPage(Gtk.Box):
         col(_("Name"), lambda f: os.path.basename(f.path), lambda f: os.path.basename(f.path).lower(), expand=True)
         size_col = col(_("Size"), lambda f: fmt_size(f.size), lambda f: f.size, xalign=1)
         col(_("Modified"), lambda f: fmt_age(f.mtime), lambda f: f.mtime)
-        col(_("Type"), lambda f: f.category, lambda f: f.category)
+        col(_("Type"), type_text, lambda f: f.category)
         col(_("Folder"), lambda f: os.path.dirname(f.path).replace(home, "~", 1),
             lambda f: f.path, expand=True, mono=True)
         self.view.sort_by_column(size_col, Gtk.SortType.DESCENDING)
@@ -193,7 +210,7 @@ class FinderPage(Gtk.Box):
         cfg = self.window.config
         excluded = list(cfg["excluded_paths"])
         if self.mode == "large":
-            self.roots = [paths.home()]
+            self.roots = [os.path.abspath(paths.expand(r)) for r in cfg["large_file_roots"]] or [paths.home()]
         elif self.mode == "junk":
             self.roots = [os.path.abspath(paths.expand(r)) for r in cfg["project_roots"]] or [paths.home()]
         else:
@@ -239,6 +256,7 @@ class FinderPage(Gtk.Box):
         for f in found:
             self.store.append(FoundItem(f))
         self._update_status()
+        self.window.set_sidebar_size(self.mode, sum(f.size for f in found))
 
     def _match(self, item, _d=None) -> bool:
         fn = dict((fid, f) for fid, _l, f in QUICK_FILTERS)[self.filter_id]
@@ -267,6 +285,7 @@ class FinderPage(Gtk.Box):
         else:
             self.status.set_label(_("Press Find to search.") if self.mode != "downloads" else
                                   _("Press Refresh to list your Downloads folder."))
+        self._sync_method()
         has = bool(sel) and not self.window.cleaning
         self.trash_btn.set_sensitive(has)
         self.delete_btn.set_sensitive(has)
@@ -289,14 +308,18 @@ class FinderPage(Gtk.Box):
         if not sel:
             return
         results = largefiles.to_results(sel, method, MODES[self.mode][0])
-        plan = planner.build_plan(results, dry_run=self.window.config["dry_run"])
+        permanent = method == "delete"
+        plan = planner.build_plan(results, dry_run=self.window.config["dry_run"],
+                                  user_file_method=self.window.config["user_file_method"],
+                                  permanent=permanent)
 
         def run() -> None:
-            self.window.clean_plan(plan, policy=self.policy, after=self._after_clean)
-        if method == "trash":
-            run()  # reversible: Undo toast afterwards
+            self.window.clean_plan(plan, policy=self.policy, after=self._after_clean,
+                                   permanent=permanent)
+        if permanent:
+            confirm_clean(self.window, plan, run)  # explicit, confirmed permanent delete
         else:
-            confirm_clean(self.window, plan, run)
+            run()  # reversible: Undo toast afterwards
 
     def _after_clean(self, report) -> None:
         gone: set[str] = set()
@@ -308,3 +331,4 @@ class FinderPage(Gtk.Box):
             if self.store.get_item(i).found.path in gone:
                 self.store.remove(i)
         self._update_status()
+        self.window.set_sidebar_size(self.mode, sum(f.size for f in self.found))

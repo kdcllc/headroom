@@ -18,7 +18,7 @@ from collections.abc import Callable
 from typing import Any
 
 from ..i18n import N_, Msg, MsgMixin, _
-from . import commands, paths, privileged, trash
+from . import commands, paths, planner, privileged, trash
 from .log import CleanLog
 from .models import CleanPlan, CleanReport, Entry, ItemResult, PlanItem
 
@@ -153,8 +153,10 @@ class Deleter:
                  progress: ProgressFn | None = None,
                  trash_func: Callable[[str], str | None] | None = None,
                  root_runner: Callable[..., list[dict[str, Any]]] | None = None,
-                 run_command: Callable[..., commands.CommandResult] | None = None):
+                 run_command: Callable[..., commands.CommandResult] | None = None,
+                 allow_permanent: bool = False):
         self.policy = policy
+        self.allow_permanent = allow_permanent  # user content is trashed unless this is set
         self.dry_run = dry_run
         self.log = log
         self.cancel = cancel or threading.Event()
@@ -251,12 +253,15 @@ class Deleter:
             return
         before_err = stats.errors
         before_freed = stats.freed
+        action = e.action
+        if action == "delete" and not self.allow_permanent and planner.is_user_content(item.result, e):
+            action = "trash"
         try:
-            if e.action == "trash":
+            if action == "trash":
                 self._trash(e, item, stats)
-            elif e.action == "truncate":
+            elif action == "truncate":
                 self._truncate(e, st, stats, b"")
-            elif e.action == "reset_xbel":
+            elif action == "reset_xbel":
                 self._truncate(e, st, stats, XBEL_EMPTY.encode())
             else:
                 pfd = self._open_parent(e)
