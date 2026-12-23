@@ -10,13 +10,13 @@ from typing import Any
 
 from gi.repository import Adw, Gio, GLib, Gtk, Pango
 
-from ...domain import paths, planner
-from ...domain.models import CleanPlan, CleanReport, RunningSpec, ScanResult, total_size
+from ...application.ports import Backend, ConfigStore, RegistryView
+from ...application.session import CleanSession
+from ...domain import paths
+from ...domain.errors import HelperError
+from ...domain.models import CleanPlan, CleanReport, ScanResult
 from ...i18n import _, ngettext
-from ...infrastructure import privileged, procs, registry, scanner, trash
-from ...infrastructure.config import Config
-from ...infrastructure.deleter import Deleter
-from ...infrastructure.log import CleanLog, latest_log, read_log
+from ...infrastructure.log import latest_log, read_log
 from .category_view import CategoryPage
 from .confirm import ask, confirm_clean, running_guard
 from .largefiles_view import FinderPage
@@ -75,35 +75,20 @@ class WorkerBudget:
 
 
 class MainWindow(Adw.ApplicationWindow):
-    def __init__(self, app: Adw.Application, config: Config):
+    def __init__(self, app: Adw.Application, config: ConfigStore, backend: Backend):
         super().__init__(application=app, title=_("Headroom"))
         self.set_default_size(1150, 780)
         self.set_size_request(900, 600)
         self.config = config
-        # launch rule: the session dry-run state starts from the stored default
-        self.config.set("dry_run", bool(self.config["dry_run_default"]))
-        self.registry: registry.Registry | None = None
-        self.policy = paths.SafetyPolicy(user_excluded=list(config["excluded_paths"]))
-        self.results: dict[str, ScanResult] = {}
-        self.by_cleaner: dict[str, list[ScanResult]] = {}
-        self.running: dict[str, bool] = {}
-        self.selected: set[str] = set()
-        self.seen_keys: set[str] = set()
-        self.root_sizes: dict[str, int] = {}
-        self.root_values: dict[str, Any] = {}
-        self.scanning = False
-        self.cleaning = False
-        self.scanned_once = False
-        self.helper_available = privileged.helper_installed()
+        # all clean-flow state and rules live in the session; this window binds widgets to it
+        self.session = CleanSession(backend, config)
         self._help_window = None
         # background work (scan, finders, clean); workers never touch GTK objects
         self.executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="headroom")
         self.budget = WorkerBudget(4)  # the scan pool draws from it too: no nested pool beyond 4
         self.scan_cancel = threading.Event()
         self.clean_cancel = threading.Event()
-        self.last_trashed: list[tuple[str, str]] = []
         self._return_page = "overview"
-        self._skip_cleaners: set[str] = set()
 
         self._toast_head: Adw.Toast | None = None
         self._toast_settling = False
@@ -156,6 +141,60 @@ class MainWindow(Adw.ApplicationWindow):
             self._save_config()
 
     # ------------------------------------------------------------------ build
+    # ------------------------------------------------------------ session state
+    # Views and tests read the clean-flow state through the window; it lives in the session.
+    @property
+    def results(self) -> dict[str, ScanResult]:
+        return self.session.results
+
+    @property
+    def selected(self) -> set[str]:
+        return self.session.selected
+
+    @selected.setter
+    def selected(self, keys: set[str]) -> None:
+        self.session.selected = set(keys)
+
+    @property
+    def running(self) -> dict[str, bool]:
+        return self.session.running
+
+    @property
+    def scanning(self) -> bool:
+        return self.session.scanning
+
+    @property
+    def cleaning(self) -> bool:
+        return self.session.cleaning
+
+    @property
+    def scanned_once(self) -> bool:
+        return self.session.scanned_once
+
+    @property
+    def policy(self) -> paths.SafetyPolicy:
+        return self.session.policy
+
+    @property
+    def helper_available(self) -> bool:
+        return self.session.helper_available
+
+    @property
+    def _last_report(self) -> CleanReport | None:
+        return self.session.last_report
+
+    @_last_report.setter
+    def _last_report(self, report: CleanReport | None) -> None:
+        self.session.last_report = report
+
+    @property
+    def _last_plan(self) -> CleanPlan | None:
+        return self.session.last_plan
+
+    @_last_plan.setter
+    def _last_plan(self, plan: CleanPlan | None) -> None:
+        self.session.last_plan = plan
+
     def _build_header(self) -> Adw.HeaderBar:
         hb = Adw.HeaderBar()
         self.back_btn = icon_button("go-previous-symbolic", _("Back"))
@@ -309,19 +348,10 @@ class MainWindow(Adw.ApplicationWindow):
 
     # ---------------------------------------------------------------- selection
     def visible_result(self, r: ScanResult) -> bool:
-        return self.config["show_advanced"] or r.rating != "advanced"
+        return self.session.visible(r)
 
     def set_selected(self, keys: list[str], value: bool) -> None:
-        touched = set()
-        for key in keys:
-            r = self.results.get(key)
-            if r is None:
-                continue
-            if value and (not r.selectable or not self.visible_result(r)):
-                continue
-            (self.selected.add if value else self.selected.discard)(key)
-            touched.add(r.cleaner.id)
-        for cid in touched:
+        for cid in self.session.set_selected(keys, value):
             for page in self.pages.values():
                 row = page.app_rows.get(cid)
                 if row is not None:
@@ -329,19 +359,16 @@ class MainWindow(Adw.ApplicationWindow):
         self.update_totals()
 
     def select_all_safe(self) -> None:
-        keys = [k for k, r in self.results.items()
-                if r.rating == "safe" and r.selectable and not self.running.get(r.cleaner.id)
-                and not r.running_now]
+        keys = self.session.safe_keys()
         self.set_selected(keys, True)
         self.toast(ngettext("{n} Safe item selected", "{n} Safe items selected", len(keys)).format(n=len(keys)))
 
     def selected_results(self) -> list[ScanResult]:
-        return [self.results[k] for k in sorted(self.selected)
-                if k in self.results and self.visible_result(self.results[k])]
+        return self.session.selected_results()
 
     def update_totals(self) -> None:
         sel = self.selected_results()
-        size = total_size(sel)
+        size = self.session.selected_size()
         verb = _("Would free") if self.config["dry_run"] else _("Selected")
         self.total_label.set_label(ngettext("{verb}: {n} item · {size}", "{verb}: {n} items · {size}",
                                             len(sel)).format(verb=verb, n=len(sel), size=fmt_size(size)))
@@ -384,33 +411,19 @@ class MainWindow(Adw.ApplicationWindow):
         self.executor.submit(wrapped)
 
     def start_scan(self) -> None:
-        if self.cleaning:
-            return
         if self.scanning:
             self.scan_cancel.set()
             return
-        self.scanning = True
+        settings = self.session.begin_scan()
+        if settings is None:
+            return
         self.scan_cancel = threading.Event()
         self.spinner.start()
         self.update_totals()
         cancel = self.scan_cancel
-        config = dict(self.config)
-        root_sizes = dict(self.root_sizes)
-        root_values = dict(self.root_values)
-        helper = self.helper_available
         throttle = Throttle()
 
         def work():
-            policy = paths.SafetyPolicy(user_excluded=list(config["excluded_paths"]))
-            reg = registry.load_registry(policy=policy, resolve_tools=True)
-            idle(self._on_registry, reg)
-            ctx = scanner.ScanContext(policy=reg.policy, config=config, cancel=cancel,
-                                      helper_available=helper, root_sizes=root_sizes,
-                                      root_values=root_values)
-
-            def on_cleaner(c, results, running):
-                idle(self._on_cleaner, c, results, running)
-
             def progress(label, n, total):
                 if throttle.ready(n == total):
                     idle(self._on_scan_progress, label, n, total)
@@ -418,50 +431,35 @@ class MainWindow(Adw.ApplicationWindow):
             # up to 3 more, so coordinator + pool never exceed the 4-worker budget
             workers = self.budget.acquire(3)
             try:
-                scanner.scan(reg, ctx, on_cleaner=on_cleaner, progress=progress, max_workers=workers)
+                self.session.run_scan(settings, cancel,
+                                      on_registry=lambda reg: idle(self._on_registry, reg),
+                                      on_cleaner=lambda c, results, running: idle(self._on_cleaner, c, results,
+                                                                                   running),
+                                      progress=progress, max_workers=workers)
             finally:
                 self.budget.release(workers)
             idle(self._on_scan_done, cancel.is_set())
         self.submit(work)
 
-    def _on_registry(self, reg: registry.Registry) -> None:
-        self.registry = reg
-        self.policy = reg.policy
-        if reg.errors:
-            self.toast(_("{n} cleaner definition(s) were skipped — see the terminal").format(n=len(reg.errors)))
-            for e in reg.errors:
+    def _on_registry(self, reg: RegistryView) -> None:
+        errors = self.session.apply_registry(reg)
+        if errors:
+            self.toast(_("{n} cleaner definition(s) were skipped — see the terminal").format(n=len(errors)))
+            for e in errors:
                 print("headroom: registry:", e)
 
     def _on_scan_progress(self, label: str, n: int, total: int) -> None:
         self.spinner.set_tooltip_text(_("Scanning {label} ({n}/{total})").format(label=label, n=n, total=total))
 
     def _on_cleaner(self, c, results: list[ScanResult], running: bool) -> None:
-        old = self.by_cleaner.get(c.id, [])
-        new_keys = {r.key for r in results}
-        for r in old:
-            if r.key not in new_keys:
-                self.results.pop(r.key, None)
-                self.selected.discard(r.key)
-        self.by_cleaner[c.id] = results
-        self.running[c.id] = running
-        for r in results:
-            self.results[r.key] = r
-            if r.key not in self.seen_keys:
-                self.seen_keys.add(r.key)
-                # pre-select only Safe items whose app is not running
-                if (r.rating == "safe" and r.selectable and not running and not r.running_now
-                        and r.size_known):
-                    self.selected.add(r.key)
-            if not r.selectable:
-                self.selected.discard(r.key)
+        self.session.apply_cleaner(c, results, running)
         page = self.pages.get(c.category)
         if page is not None:
             page.set_cleaner(c, results, running)
         self.update_totals()
 
     def _on_scan_done(self, cancelled: bool) -> None:
-        self.scanning = False
-        self.scanned_once = True
+        self.session.finish_scan()
         self.spinner.stop()
         self.spinner.set_tooltip_text(_("Scanning…"))
         for page in self.pages.values():
@@ -474,10 +472,7 @@ class MainWindow(Adw.ApplicationWindow):
                    _("Scan complete: {size} reclaimable").format(size=fmt_size(total)))
 
     def refresh_visibility(self) -> None:
-        for key in list(self.selected):
-            r = self.results.get(key)
-            if r is not None and not self.visible_result(r):
-                self.selected.discard(key)
+        self.session.drop_hidden_selection()
         for page in self.pages.values():
             page.refresh()
         self.overview.update(list(self.results.values()))
@@ -489,37 +484,22 @@ class MainWindow(Adw.ApplicationWindow):
 
         def work():
             try:
-                sizes, values = privileged.scan_all()
-            except privileged.HelperError as exc:
+                sizes, values = self.session.measure_root()
+            except HelperError as exc:
                 idle(self.toast, str(exc))
                 return
             idle(self._on_root_sizes, sizes, values)
         self.submit(work)
 
     def _on_root_sizes(self, sizes: dict[str, int], values: dict[str, Any]) -> None:
-        self.root_sizes = sizes
-        self.root_values = values
+        self.session.apply_root_sizes(sizes, values)
         self.toast(_("System items measured"))
         self.start_scan()
 
     # ----------------------------------------------------------- guard & plan
     def _guard(self, results: list[ScanResult], then: Callable[[set[str]], None]) -> None:
         """Running-app guard: Retry / Skip / Cancel. Never kills processes."""
-        # key -> (label, spec): a cleaner id, or a row key for rows with their own spec
-        need: dict[str, tuple[str, RunningSpec]] = {}
-        for r in results:
-            if not r.requires_app_closed:
-                continue
-            if r.running is not None:
-                need[r.key] = (r.label, r.running)
-            else:
-                need.setdefault(r.cleaner.id, (r.cleaner.label, r.cleaner.running))
-        if not need:
-            then(set())
-            return
-        proc_list = list(procs.iter_procs())  # is_running filters by user per cleaner
-        running = [(k, label) for k, (label, spec) in need.items()
-                   if procs.is_running(spec, procs=proc_list)]
+        running = self.session.running_conflicts(results)
         if not running:
             then(set())
             return
@@ -532,11 +512,7 @@ class MainWindow(Adw.ApplicationWindow):
         running_guard(self, [label for _k, label in running], on_result)
 
     def _build_plan(self, skip: set[str], *, with_excludes: bool = True) -> CleanPlan:
-        """Plan of the selection; the Preview builds it without the saved exclusions so unticked rows stay listed."""
-        return planner.build_plan(self.selected_results(), dry_run=bool(self.config["dry_run"]),
-                                  excludes=self.config["preview_excludes"] if with_excludes else (),
-                                  skip_cleaners=skip,
-                                  user_file_method=self.config["user_file_method"])
+        return self.session.build_plan(skip, with_excludes=with_excludes)
 
     def on_preview(self) -> None:
         sel = self.selected_results()
@@ -548,7 +524,7 @@ class MainWindow(Adw.ApplicationWindow):
                 return
 
             def closed(excluded: set[str]) -> None:
-                self.config.set("preview_excludes", sorted(excluded))
+                self.session.save_preview_excludes(excluded)
                 self._save_config()
 
             self._preview = PreviewDialog(self, plan, set(self.config["preview_excludes"]), closed,
@@ -576,10 +552,9 @@ class MainWindow(Adw.ApplicationWindow):
                    after: Callable[[CleanReport], None] | None = None, rescan: bool = False,
                    permanent: bool = False) -> None:
         """Run an already-confirmed plan on a worker and show progress."""
-        if self.cleaning or self.scanning:
+        if not self.session.begin_clean():
             self.toast(_("Wait for the current scan to finish"))
             return
-        self.cleaning = True
         self.clean_cancel.clear()
         self._return_page = self.content.get_visible_child_name() or "overview"
         self.sidebar.set_sensitive(False)
@@ -587,37 +562,29 @@ class MainWindow(Adw.ApplicationWindow):
         self.content.set_visible_child_name("progress")
         self.update_totals()
         use_policy = policy or self.policy
-        allow = permanent or self.config["user_file_method"] == "delete"
+        allow = self.session.allow_permanent(permanent)
 
         def work():
-            log = CleanLog()
-            d = Deleter(use_policy, dry_run=plan.dry_run, log=log, cancel=self.clean_cancel,
-                        allow_permanent=allow,
-                        progress=lambda done, total, cur: idle(self.progress.progress, done, total, cur))
-            try:
-                report = d.run(plan, on_item=lambda r: idle(self.progress.add_result, r))
-            finally:
-                log.close()
+            report = self.session.run_clean(
+                plan, use_policy, allow_permanent=allow, cancel=self.clean_cancel,
+                progress=lambda done, total, cur: idle(self.progress.progress, done, total, cur),
+                on_item=lambda r: idle(self.progress.add_result, r))
             idle(self._on_clean_done, report, plan, after, rescan, use_policy)
         self.submit(work)
 
     def _on_clean_done(self, report: CleanReport, plan: CleanPlan, after, rescan: bool, policy) -> None:
-        self.cleaning = False
+        rescan_ids = self.session.finish_clean(report, plan)
         self.sidebar.set_sensitive(True)
         self._dismiss_toasts()
         self.result_view.show(report, plan)
         self.content.set_visible_child_name("result")
         self.overview.refresh_disks()
-        if report.trashed:
-            self.last_trashed = list(report.trashed)
-        self._last_report = report
-        self._last_plan = plan
         if after:
             after(report)
         if report.trash_failed and not report.dry_run:
             self._offer_delete_instead(report, policy, after)
-        if rescan and not report.dry_run:
-            self._rescan_cleaners({i.result.cleaner.id for i in plan.items})
+        if rescan and rescan_ids:
+            self._rescan_cleaners(rescan_ids)
         self.update_totals()
 
     def _offer_delete_instead(self, report: CleanReport, policy, after) -> None:
@@ -625,16 +592,7 @@ class MainWindow(Adw.ApplicationWindow):
         size = sum(e.size for e in entries)
 
         def go():
-            from ...domain.models import CleanerDef, CleanPlan, Option, PlanItem
-            opt = Option(id="finder.delete_fallback", label=_("Permanent delete"), description="",
-                         rating="caution")
-            c = CleanerDef(id="finder", label=_("Files that could not be trashed"), category="Finder",
-                           options=[opt])
-            res = ScanResult(key="trash-fallback", option=opt, cleaner=c, label=c.label, size=size)
-            for e in entries:
-                e.action = "delete"
-            self.clean_plan(CleanPlan([PlanItem(res, entries, [], [])], dry_run=False), policy, after,
-                            permanent=True)
+            self.clean_plan(self.session.delete_instead_plan(entries), policy, after, permanent=True)
         ask(self, ngettext("{n} item could not be moved to the Trash",
                            "{n} items could not be moved to the Trash", len(entries)).format(n=len(entries)),
             _("This happens on some removable drives. Delete {size} permanently instead?").format(
@@ -642,41 +600,23 @@ class MainWindow(Adw.ApplicationWindow):
             _("Delete Permanently"), go)
 
     def _rescan_cleaners(self, cleaner_ids: set[str]) -> None:
-        reg = self.registry
-        if reg is None:
-            return
-        config = dict(self.config)
-        root_sizes = dict(self.root_sizes)
-        root_values = dict(self.root_values)
-        helper = self.helper_available
+        settings = self.session.settings()
 
         def work():
-            ctx = scanner.ScanContext(policy=reg.policy, config=config, helper_available=helper,
-                                      known_dirs=reg.known_static_dirs(), root_sizes=root_sizes,
-                                      root_values=root_values)
-            run = scanner.running_map(reg)
-            for c in reg.cleaners:
-                if c.id not in cleaner_ids:
-                    continue
-                results = []
-                for o in c.options:
-                    try:
-                        results.extend(scanner.scan_option(o, c, ctx))
-                    except Exception:
-                        pass
-                idle(self._on_cleaner, c, results, run.get(c.id, False))
-            idle(self.overview.update, list(self.results.values()))
+            for c, results, running in self.session.run_rescan(cleaner_ids, settings):
+                idle(self._on_cleaner, c, results, running)
+            idle(lambda: self.overview.update(list(self.results.values())))
         self.submit(work)
 
     def _leave_result(self) -> None:
         self.show_page(self._return_page if self._return_page not in ("progress", "result") else "overview")
-        report = getattr(self, "_last_report", None)
+        report = self.session.last_report
         if report is None:
             return
         if report.dry_run:
             self.toast(_("Dry run: would free {size}").format(size=fmt_size(report.freed)))
         elif report.trashed:
-            trashed_size, deleted_size, _whole = trash_split(report, getattr(self, "_last_plan", None))
+            trashed_size, deleted_size, _whole = trash_split(report, self.session.last_plan)
             n = len(report.trashed)
             if deleted_size == 0:
                 title = ngettext("Moved {n} item to Trash", "Moved {n} items to Trash", n).format(n=n)
@@ -694,18 +634,10 @@ class MainWindow(Adw.ApplicationWindow):
                 size=fmt_size(report.freed)))
 
     def undo_trash(self) -> None:
-        restored = 0
-        errors = []
-        for original, trashed in self.last_trashed:
-            try:
-                trash.restore(trashed)
-                restored += 1
-            except OSError as exc:
-                errors.append(f"{original}: {exc}")
-        self.last_trashed = []
-        self.toast(ngettext("Restored {n} item", "Restored {n} items", restored).format(n=restored))
-        if errors:
-            show_error(self, _("Some items could not be restored"), "\n".join(errors[:10]))
+        outcome = self.session.undo_trash()
+        self.toast(ngettext("Restored {n} item", "Restored {n} items", outcome.restored).format(n=outcome.restored))
+        if outcome.errors:
+            show_error(self, _("Some items could not be restored"), "\n".join(outcome.errors[:10]))
         for fp in self.finders.values():
             if fp.found:
                 fp.start()
@@ -782,8 +714,7 @@ class MainWindow(Adw.ApplicationWindow):
             show_error(self, _("Could not start {app}").format(app=argv[0]), exc.message)
 
     def on_preferences_changed(self) -> None:
-        self.policy.user_excluded = list(self.config["excluded_paths"])
-        self.policy.invalidate()
+        self.session.preferences_changed()
         self.refresh_visibility()
         for fp in self.finders.values():
             fp.refresh_description()

@@ -260,39 +260,56 @@ Two config keys in `~/.config/headroom/config.json` matter for user files: `larg
 
 ## Architecture
 
+A modular monolith in four layers, plus the root helper as a separate program ([ADR 0001](design/adr/0001-architecture.md)). Imports only point inward; `make design` and CI enforce it with import-linter contracts, so `domain` and `application` can never import GTK or `subprocess`.
+
 ```
 headroom/
-  __main__.py, app.py, i18n.py
-  core/   (toolkit-free; all unit-tested with plain pytest)
-    paths.py      allow/deny lists, is_within, SafetyPolicy
-    registry.py   JSON loading, templates, validation, Electron auto-discovery
-    scanner.py    du-style sizing, symlink-safe glob, option -> rows (thread pool)
-    selectors.py  stale workspaces, superseded extensions, versions, ELF core, …
-    deleter.py    fd-based delete / trash / truncate, dry-run, cancel, report
-    planner.py    selection -> CleanPlan, preview rows, export
-    commands.py   allow-listed tool commands + size probes
-    privileged.py pkexec bridge (one prompt), helper ownership check
-    parsers.py    snap / apt / journalctl / docker / flatpak output parsers
-    procs.py      running-app detection from /proc (comm, exe, cmdline, cgroup, SingletonLock)
-    largefiles.py large files, project junk, Downloads
-    trash.py      freedesktop Trash (Gio when available) + restore
-    help.py       in-app help topics, F1 page mapping, keyboard shortcuts
-    config.py, log.py, models.py
-  ui/     window, category_view, overview, preview_dialog, confirm, progress_view, help_window,
-          largefiles_view, preferences, util, style.css
-helper/headroom-helper     root helper (stdlib only)
-data/cleaners/*.json            the registry (+ _templates/)
+  __main__.py, i18n.py      entry point; gettext (shared by every layer)
+  domain/          pure rules and data: no GTK, no subprocess, no writes (pyright strict)
+    models.py        cleaner definitions, scan results, plans, reports
+    paths.py         allow/deny lists, is_within, SafetyPolicy (read-only path resolution)
+    ratings.py       pre-selection and visibility rules
+    planner.py       selection -> CleanPlan, preview rows, export
+    command_specs.py the allow-listed tool commands (data)
+    parsers.py       snap / apt / journalctl / docker / flatpak output parsers
+    errors.py        HelperError, AuthCancelled
+    help.py          in-app help topics, F1 page mapping, keyboard shortcuts
+  application/     use cases; imports domain only (pyright strict)
+    ports.py         Backend, ConfigStore, RegistryView: what the app needs from the system
+    session.py       CleanSession: scan, select, plan, running-app guard, clean, rescan, undo
+  infrastructure/  adapters to the OS
+    backend.py       SystemBackend: the Backend port on the real machine
+    registry.py      JSON loading, templates, validation, Electron auto-discovery
+    scanner.py       du-style sizing, symlink-safe glob, option -> rows (thread pool)
+    selectors.py     stale workspaces, superseded extensions, versions, ELF core, …
+    deleter.py       fd-based delete / trash / truncate, dry-run, cancel, report
+    commands.py      runs allow-listed tool commands + size probes
+    privileged.py    pkexec bridge (one prompt), helper ownership check
+    procs.py         running-app detection from /proc (comm, exe, cmdline, cgroup, SingletonLock)
+    largefiles.py    large files, project junk, Downloads
+    trash.py         freedesktop Trash (Gio when available) + restore
+    config.py, log.py, disk.py
+  interfaces/
+    app.py           Adw.Application; composition root (SystemBackend -> MainWindow -> CleanSession)
+    gtk/             window, category_view, overview, preview_dialog, confirm, progress_view,
+                     help_window, largefiles_view, preferences, util, style.css
+helper/headroom-helper     root helper (stdlib only; its action ids and limits are checked
+                           against the registry by tests/test_helper_contract.py)
+data/cleaners/*.json       the registry (+ _templates/)
 ```
+
+The main window only binds widgets to `CleanSession`; the whole clean flow is unit-tested without a display in `tests/test_session.py`, using a fake `Backend`.
 
 Threading: workers never touch GTK. Results go to the main loop with `GLib.idle_add(…)` returning `GLib.SOURCE_REMOVE`. Progress updates are throttled to about 10 per second, and cancellation uses a `threading.Event`.
 
 ## Development
 
 ```sh
-make venv        # uv venv on /usr/bin/python3 with --system-site-packages (sees apt's gi) + pytest, ruff
-make test        # 401 unit tests (no GTK needed)
+make venv        # uv venv on /usr/bin/python3 with --system-site-packages (sees apt's gi) + pytest, ruff, pyright, import-linter, vulture
+make test        # 464 unit tests (no GTK needed)
 make test-ui     # 55 GUI tests under xvfb (GDK_BACKEND=x11)
 make lint        # ruff + desktop-file-validate + appstreamcli
+make design      # design gate: pyright, import-linter layer contracts, layout, dead code
 make docs        # regenerate docs/CLEANERS.md
 make screenshots # regenerate site/screenshots from a fictional demo machine (needs xvfb, imagemagick)
 make pot         # needs gettext: xgettext -> po/headroom.pot
@@ -339,14 +356,14 @@ Headroom has to read and delete other apps' data across `$HOME`, call host tools
 14. **Snap Code config root** is `~/snap/code/current/.config/Code` only; old revisions' config is still offered wholesale via `snap_revisions`.
 15. **The helper never reads `PKEXEC_UID`**, because every target is a fixed system path.
 16. **Widgets outside the spec §2 allow-list** are basic GTK 4.6 widgets or named elsewhere in the spec §5. This includes `Gtk.TreeExpander`, used by the grouped Preview.
-17. **`core/trash.py` lazily imports `Gio`/`GLib`** (no Gtk/Adw) for `Gio.File.trash`, with a pure-Python fallback.
+17. **`infrastructure/trash.py` lazily imports `Gio`/`GLib`** (no Gtk/Adw) for `Gio.File.trash`, with a pure-Python fallback.
 18. **Desktop entry** has all nine spec keys plus a harmless extra `GenericName`.
 19. **Timeshift summary** shows snapshot count, backup device and (when printed) free space, but not snapshot size: `timeshift --list` prints no sizes.
 
 ## What was verified (and what wasn't)
 
 **Verified by running, on this Ubuntu 22.04.5 machine:**
-- 401 unit tests and 55 GUI tests (Xvfb, X11) pass. ruff is clean, `desktop-file-validate` reports only a hint about the spec's `Categories` line, and `appstreamcli validate` passes.
+- 464 unit tests and 55 GUI tests (Xvfb, X11) pass. ruff is clean, `desktop-file-validate` reports only a hint about the spec's `Categories` line, and `appstreamcli validate` passes.
 - A read-only scan of a real developer home took about 30 s and found, for example, 22 GB of uv cache, 20 GB of pip cache, 16 GB of Docker build cache, a 26 GB old VS Code Insiders snap revision, and a 22.7 GB Cursor `globalStorage` (report-only).
 - A full UI flow in a throwaway `$HOME`:
   - Dry run changed nothing.

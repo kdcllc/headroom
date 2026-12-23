@@ -106,11 +106,11 @@ def _child_rows(*names, running_now=False):
 
 
 def test_guard_uses_row_running_spec(app, monkeypatch):
-    from headroom.infrastructure import procs
+    from headroom.infrastructure import backend, procs
     from headroom.interfaces.gtk import window
     _cleaner, rows = _child_rows("busyapp", "idleapp")
     proc = procs.ProcInfo(1234, "busyapp", "/usr/bin/busyapp", ["busyapp"], "", os.getuid())
-    monkeypatch.setattr(window.procs, "iter_procs", lambda *a, **k: iter([proc]))
+    monkeypatch.setattr(backend.procs, "iter_procs", lambda *a, **k: iter([proc]))
     listed, skipped = [], []
 
     def fake_guard(parent, apps, on_result):
@@ -129,7 +129,7 @@ def test_running_row_not_preselected(app, monkeypatch):
     _cleaner, (idle_row,) = _child_rows("idleapp")
     with monkeypatch.context() as mp:
         for name in ("results", "by_cleaner", "running", "seen_keys", "selected"):
-            mp.setattr(win, name, type(getattr(win, name))())
+            mp.setattr(win.session, name, type(getattr(win.session, name))())
         win._on_cleaner(cleaner, [busy, idle_row], False)
         assert win.selected == {idle_row.key}
         win.selected.clear()
@@ -146,25 +146,25 @@ def _busy_proc():
 
 def _inject_rows(win, monkeypatch, rows, cleaner):
     for name in ("results", "by_cleaner", "running", "seen_keys", "selected"):
-        monkeypatch.setattr(win, name, type(getattr(win, name))())
+        monkeypatch.setattr(win.session, name, type(getattr(win.session, name))())
     win._on_cleaner(cleaner, rows, False)
     win.selected = {r.key for r in rows}
 
 
 def test_preview_clean_reruns_running_guard(app, monkeypatch):
-    from headroom.infrastructure import procs
+    from headroom.infrastructure import backend, procs
     from headroom.interfaces.gtk import window
     win = app.window
     win.__dict__.pop("_guard", None)  # an earlier test replaces the guard on the shared instance
     cleaner, rows = _child_rows("busyapp")
     _inject_rows(win, monkeypatch, rows, cleaner)
-    monkeypatch.setattr(window.procs, "iter_procs", lambda *a, **k: iter([]))
+    monkeypatch.setattr(backend.procs, "iter_procs", lambda *a, **k: iter([]))
     win.on_preview()
     pump(0.3)
     preview = win._preview
     assert preview.get_visible()
     # an app started while Preview is open
-    monkeypatch.setattr(window.procs, "iter_procs", lambda *a, **k: iter([_busy_proc()]))
+    monkeypatch.setattr(backend.procs, "iter_procs", lambda *a, **k: iter([_busy_proc()]))
     asked = []
     monkeypatch.setattr(window, "running_guard", lambda parent, apps, cb: (asked.append(apps), cb("cancel")))
     preview._on_clean()
@@ -202,11 +202,12 @@ def test_preview_is_grouped_and_collapsible(app, monkeypatch):
 
 
 def test_dry_run_default_seeds_session(app, tmp_path):
+    from headroom.infrastructure.backend import SystemBackend
     from headroom.infrastructure.config import Config
     from headroom.interfaces.gtk.window import MainWindow
     cfg = Config({"dry_run_default": True, "dry_run": False}, path=str(tmp_path / "c.json"))
     assert cfg["dry_run"] is False
-    win = MainWindow(app, cfg)
+    win = MainWindow(app, cfg, SystemBackend())
     try:
         assert cfg["dry_run"] is True and win.dry_toggle.get_active()
         win.dry_toggle.set_active(False)  # the header toggle changes only the session key
@@ -315,6 +316,7 @@ def test_overview_go_button_has_accessible_label(app, monkeypatch):
 def test_worker_budget_caps_scan_and_jobs(app, monkeypatch):
     import threading
 
+    from headroom.infrastructure import backend
     from headroom.interfaces.gtk import window
     b = window.WorkerBudget(4)
     assert b.acquire(3) == 3 and b.acquire(3) == 1
@@ -329,7 +331,7 @@ def test_worker_budget_caps_scan_and_jobs(app, monkeypatch):
             free += 1
         win.budget.release(free)
         seen["free"] = free
-    monkeypatch.setattr(window.scanner, "scan", fake_scan)
+    monkeypatch.setattr(backend.scanner, "scan", fake_scan)
     win.start_scan()
     assert iterate_until(lambda: not win.scanning, 30)
     # the coordinator holds one slot: coordinator + pool + free == 4, no nested pool beyond it
@@ -354,7 +356,7 @@ def test_worker_budget_caps_scan_and_jobs(app, monkeypatch):
 
 def _record_deleters(monkeypatch):
     from headroom.domain.models import CleanReport
-    from headroom.interfaces.gtk import window
+    from headroom.infrastructure import backend
     made = []
 
     class FakeDeleter:
@@ -363,7 +365,7 @@ def _record_deleters(monkeypatch):
 
         def run(self, plan, on_item=None):
             return CleanReport(dry_run=True)
-    monkeypatch.setattr(window, "Deleter", FakeDeleter)
+    monkeypatch.setattr(backend, "Deleter", FakeDeleter)
     return made
 
 

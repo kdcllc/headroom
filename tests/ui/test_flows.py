@@ -50,7 +50,7 @@ def _buttons(w):
 def _fresh_state(win, monkeypatch):
     win.__dict__.pop("_guard", None)
     for name in ("results", "by_cleaner", "running", "seen_keys", "selected"):
-        monkeypatch.setattr(win, name, type(getattr(win, name))())
+        monkeypatch.setattr(win.session, name, type(getattr(win.session, name))())
 
 
 def _busy_row():
@@ -68,10 +68,10 @@ def _busy_row():
 # ------------------------------------------------------------ G-08: Retry / Skip / Cancel guard
 @pytest.mark.parametrize("response,expected", [("Skip these items", "skip"), ("Cancel", "cancel")])
 def test_guard_dialog_skip_and_cancel_never_kill(app, monkeypatch, response, expected):
-    from headroom.interfaces.gtk import window
+    from headroom.infrastructure import backend
     from headroom.interfaces.gtk.window import MainWindow
     row, proc = _busy_row()
-    monkeypatch.setattr(window.procs, "iter_procs", lambda *a, **k: iter([proc]))
+    monkeypatch.setattr(backend.procs, "iter_procs", lambda *a, **k: iter([proc]))
     kills = []
     monkeypatch.setattr(os, "kill", lambda *a: kills.append(a))
     monkeypatch.setattr(os, "killpg", lambda *a: kills.append(a))
@@ -88,11 +88,11 @@ def test_guard_dialog_skip_and_cancel_never_kill(app, monkeypatch, response, exp
 
 
 def test_guard_dialog_retry_rechecks_and_proceeds_once_app_closed(app, monkeypatch):
-    from headroom.interfaces.gtk import window
+    from headroom.infrastructure import backend
     from headroom.interfaces.gtk.window import MainWindow
     row, proc = _busy_row()
     running = [proc]
-    monkeypatch.setattr(window.procs, "iter_procs", lambda *a, **k: iter(list(running)))
+    monkeypatch.setattr(backend.procs, "iter_procs", lambda *a, **k: iter(list(running)))
     got = []
     MainWindow._guard(app.window, [row], got.append)
     pump(0.2)
@@ -161,13 +161,13 @@ def test_scan_refused_while_cleaning_and_clean_refused_while_scanning(app, monke
     submitted, toasts = [], []
     monkeypatch.setattr(win, "submit", lambda fn, budgeted=True: submitted.append(fn))
     monkeypatch.setattr(win, "toast", toasts.append)
-    monkeypatch.setattr(win, "cleaning", True)
+    monkeypatch.setattr(win.session, "cleaning", True)
     win.start_scan()
     assert win.scanning is False and submitted == []
     win.update_totals()
     assert not win.scan_btn.get_sensitive()            # the Scan button is disabled while cleaning
-    monkeypatch.setattr(win, "cleaning", False)
-    monkeypatch.setattr(win, "scanning", True)
+    monkeypatch.setattr(win.session, "cleaning", False)
+    monkeypatch.setattr(win.session, "scanning", True)
     win.clean_plan(CleanPlan([], dry_run=True))
     assert win.cleaning is False and submitted == []
     assert toasts == ["Wait for the current scan to finish"]

@@ -68,10 +68,11 @@ class HeadroomApplication(Adw.Application):
             dlg.connect("response", lambda d, _r: self.quit())
             dlg.present()
             return
+        from ..infrastructure.backend import SystemBackend
         from .gtk.window import MainWindow
         if self.config is None:
             self.config = Config.load()
-        self.window = MainWindow(self, self.config)
+        self.window = MainWindow(self, self.config, SystemBackend())  # composition root
         self.window.connect("close-request", self._on_close)
         self.window.present()
 

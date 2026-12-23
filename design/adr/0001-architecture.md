@@ -38,9 +38,11 @@ security-isolated deployable.**
   toolkit-free application service**. The window then only binds widgets to session state and
   events. Scan → select → preview → confirm → clean → result → undo becomes plain-pytest testable,
   and a future CLI or D-Bus front end could reuse it.
-- Make I/O explicit with small `Protocol` ports in `application/ports.py` (file system, command
-  runner, privileged runner, process table, trash, clock, log sink, config store). Infrastructure
-  implements them; tests use fakes instead of monkeypatching modules.
+- Make I/O explicit with `Protocol` ports in `application/ports.py`. Infrastructure implements them;
+  tests use fakes instead of monkeypatching modules. As built (2026-12-23) this is one coarse
+  `Backend` port (registry, scan, rescan, root sizes, running apps, clean, restore) plus
+  `ConfigStore` and `RegistryView`, not eight fine-grained ports: the session needs whole use cases
+  from the system, and one fake backend keeps the tests short.
 
 Rejected:
 
@@ -51,33 +53,39 @@ Rejected:
 - *Split the scanner or deleter into a separate service or D-Bus daemon*: no evidence. Revisit only
   if a non-GTK front end or scheduled background cleaning is planned.
 
-## Target layout
+## Layout (as built, 2026-12-23)
 
 ```text
 headroom/
-  domain/          pure rules and data, stdlib only, no syscalls
-    models.py        (from core/models.py)
-    policy.py        SafetyPolicy, Verdict, allow/deny rules (pure half of core/paths.py)
-    planner.py       selection -> CleanPlan, preview rows
-    parsers.py       snap / apt / journalctl / docker / flatpak output parsing
-    ratings.py       pre-selection and confirmation-level rules (today spread across ui/)
-    help.py          help topics and shortcuts (from core/help.py)
+  __main__.py, i18n.py   entry point; gettext shared kernel (importable from every layer)
+  domain/          pure rules and data: no GTK, no subprocess, no writes
+    models.py, ratings.py, planner.py, parsers.py, command_specs.py, errors.py, help.py
+    paths.py         SafetyPolicy, allow/deny rules, XDG paths (read-only path resolution)
   application/     use cases; imports domain only
-    ports.py         Protocols: FileSystem, CommandRunner, PrivilegedRunner, ProcessTable,
-                     TrashBin, Clock, LogSink, ConfigStore
-    session.py       CleanSession: scan, select, plan, guard, clean, rescan, undo (out of ui/window.py)
-    finders.py       downloads / large files / project junk use cases
+    ports.py         Backend, ConfigStore, RegistryView
+    session.py       CleanSession: scan, select, plan, guard, clean, rescan, undo (out of the window)
   infrastructure/  adapters to the OS; implements application ports
-    fs.py            fd-based delete/trash/truncate, du-style sizing (from deleter + scanner)
-    scanner.py, selectors.py, largefiles.py
-    registry.py      JSON cleaner loading and validation
-    commands.py, privileged.py, procs.py, trash.py, log.py, config.py, xdg.py (I/O half of paths.py)
+    backend.py       SystemBackend
+    scanner.py, selectors.py, largefiles.py, registry.py, deleter.py, commands.py, privileged.py,
+    procs.py, trash.py, log.py, config.py, disk.py
   interfaces/      entry points; may import everything above
-    gtk/             today's ui/* (window shrinks to view binding)
-    app.py, __main__.py   composition root: build adapters, inject into CleanSession
-  i18n.py          shared kernel (gettext only), importable from every layer
+    app.py           composition root: SystemBackend -> MainWindow -> CleanSession
+    gtk/             the GTK views (the window binds widgets to the session)
 helper/headroom-helper   separate deployable; imports nothing from headroom
 ```
+
+Deviations from the proposal, and why:
+
+- **`paths.py` stays whole in `domain/`** instead of a pure `policy.py` plus `infrastructure/xdg.py`.
+  `SafetyPolicy` must resolve real paths (`realpath`, `ismount`, `lstat`) to decide anything; a port in
+  front of those calls would add indirection to the most safety-critical code for no gain. `domain`
+  is therefore defined as *no GTK, no subprocess, no writes*, with read-only path resolution allowed.
+  Only `disk_usage` (statvfs) moved out, to `infrastructure/disk.py`.
+- **Module names are kept** (`paths`, not `policy`), so history and muscle memory survive the move.
+- **The finders (Downloads, large files, project junk) are not yet use cases.** `largefiles_view` still
+  calls `infrastructure.largefiles` and `scanner` directly, which the layer rule allows for
+  `interfaces`. Moving them behind the session is follow-up work, worth doing when a second front end
+  appears.
 
 ## Bounded contexts
 
@@ -86,7 +94,7 @@ contexts.
 
 | Context | Responsibility | Public API (the only thing others may use) |
 | --- | --- | --- |
-| cleaning | Find reclaimable data and remove it safely | `headroom.application` (CleanSession, finders) and `headroom.domain` types |
+| cleaning | Find reclaimable data and remove it safely | `headroom.application` (CleanSession, ports) and `headroom.domain` types |
 | privileged helper | Run fixed root actions after one polkit prompt | the JSON action protocol (`{"actions":[{"id":…}]}`), checked by a shared contract test |
 
 ## Allowed dependencies
@@ -104,26 +112,25 @@ Everything not listed is forbidden.
 
 | Rule | Tool | Config path |
 | --- | --- | --- |
-| Layer import direction | import-linter `layers` contract (`headroom.interfaces : headroom.infrastructure`, `headroom.application`, `headroom.domain`), existing violations in `ignore_imports` with `unmatched_ignore_imports_alerting = error` | `.importlinter` |
-| No GI in domain and application | import-linter `forbidden` contract on `gi` (`include_external_packages = True`) | `.importlinter` |
+| Layer import direction | import-linter `layers` contract (`headroom.infrastructure : headroom.interfaces`, `headroom.application`, `headroom.domain`); kept with no `ignore_imports` | `.importlinter` |
+| No GI and no subprocess in domain and application | import-linter `forbidden` contracts on `gi` and `subprocess` (`include_external_packages = True`) | `.importlinter` |
 | Helper imports only stdlib | existing `test_helper_is_stdlib_only` | `tests/test_helper.py` |
-| App and helper agree on action IDs and limits | **to add**: a contract test asserting every registry `root_actions` id is a key of `helper.ACTIONS`, with matching argument bounds | `tests/test_helper_contract.py` |
+| App and helper agree on action IDs and limits | every registry root action id and parameter is accepted by the helper, the default plan validates, and preference bounds lie inside the helper's limits | `tests/test_helper_contract.py` |
+| Clean workflow without a display | `CleanSession` against a fake `Backend` | `tests/test_session.py` |
 | Types | pyright `basic` for the whole package, `strict` for `domain/` and `application/` | `pyproject.toml [tool.pyright]` |
-| Lint and naming | ruff `E F I B UP SIM N` | `pyproject.toml [tool.ruff]` |
+| Lint and naming | ruff `E F W I B UP SIM N` (SIM105, SIM108, N818 ignored: explicit try/except stays on delete paths and in the helper; exception names predate the rule) | `pyproject.toml [tool.ruff]` |
 | File layout and naming | software-design layout unit | `design/layout.txt` |
 | Dead code | vulture, confidence 80 | gate `full` scope |
 
-## Migration (incremental, each step ships green)
+## Migration (done 2026-12-23)
 
-1. Install the gates and baseline today's state: pyright, ruff `N`, and import-linter, with current
-   violations listed. Nothing moves yet.
-2. Extract `application/session.py` from `ui/window.py` behind ports, with plain-pytest tests for
-   the whole flow. This is the step that pays for the rest.
-3. Split `core/paths.py` into `domain/policy.py` and `infrastructure/xdg.py`; move `models`,
-   `planner`, `parsers` and `help` to `domain/`.
-4. Move the remaining I/O modules to `infrastructure/`; rename `ui/` to `interfaces/gtk/`.
-5. Each move removes its `ignore_imports` entries; when the list is empty, the contract is fully
-   enforced.
+1. Gates installed: pyright, ruff `SIM` and `N`, import-linter, vulture, `design/layout.txt`;
+   `make design`, a CI step and a Claude Code Stop hook run them. The type errors pyright found
+   were fixed rather than baselined.
+2. Modules moved into the four layers in one step; the import-linter contracts were kept from the
+   start, so no `ignore_imports` ratchet was needed.
+3. `application/session.py` extracted from the window behind the `Backend` port, with plain-pytest
+   tests for the whole flow.
 
 ## Consequences
 
@@ -132,5 +139,6 @@ Everything not listed is forbidden.
 - Harder: more modules and one level of indirection (ports); a one-time move that touches most
   imports and `debian/install` / `Makefile` / `scripts/build-deb.sh` paths (those copy the whole
   `headroom/` tree, so only imports change).
-- Follow-up: install pyright and import-linter (see `scripts/preflight.sh`), update README
-  "Architecture", and point `design/layout.txt` at the real layer directories as they appear.
+- Follow-up: move the finders behind the session; put the gate tools on the developer PATH (they
+  live in `.venv/bin` after `make venv`) so the Claude Code Stop hook runs instead of reporting
+  `skipped`.
