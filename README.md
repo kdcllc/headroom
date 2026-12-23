@@ -12,6 +12,18 @@ A native GTK4 / libadwaita disk-space cleaner for **Ubuntu 22.04 LTS (Jammy)**, 
 
 ![Stand With Israel](img/IStandWithIsrael.png)
 
+## Hire me
+
+Please send [email](mailto:info@kingdavidconsulting.com) if you consider to **hire me**.
+
+[![buymeacoffee](https://www.buymeacoffee.com/assets/img/custom_images/orange_img.png)](https://www.buymeacoffee.com/vyve0og)
+
+## Give a Star! :star:
+
+If you like or are using this project to learn or start your solution, please give it a star. Thanks!
+
+## About
+
 Headroom scans editor, Electron and browser caches, developer package caches, logs, old snap revisions, Docker leftovers, the Trash and large files. It shows the real on-disk size of each item, previews exactly what would be removed, and cleans only what you select. Root-only actions go through one polkit prompt and a small helper that accepts only a fixed list of action IDs.
 
 Project site: <https://kdcllc.github.io/headroom/>
@@ -38,6 +50,9 @@ Project site: <https://kdcllc.github.io/headroom/>
 
 ## Table of contents
 
+- [Hire me](#hire-me)
+- [Give a Star!](#give-a-star-star)
+- [About](#about)
 - [Screenshots](#screenshots)
 - [Quick start](#quick-start)
 - [Defaults chosen for this build](#defaults-chosen-for-this-build)
@@ -358,13 +373,3 @@ Merged pull requests publish a release automatically (see [Releases](#releases))
 ## License
 
 Headroom is licensed under the [GNU General Public License v3.0 or later](LICENSE).
-
-## Hire me
-
-Please send [email](mailto:info@kingdavidconsulting.com) if you consider to **hire me**.
-
-[![buymeacoffee](https://www.buymeacoffee.com/assets/img/custom_images/orange_img.png)](https://www.buymeacoffee.com/vyve0og)
-
-## Give a Star! :star:
-
-If you like or are using this project to learn or start your solution, please give it a star. Thanks!
