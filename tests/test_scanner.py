@@ -448,3 +448,29 @@ def test_shipped_docker_builder_options_share_one_build_cache_total(home, policy
     assert [r.size for r in rows] == [8192] * 3
     assert rows[2].root_actions == [{"id": "docker.builder", "until_hours": 168}]
     assert total_size(rows) == 8192
+
+
+def _info_option(oid):
+    return Option(id=oid, label="I", description="", rating="advanced", root=True,
+                  method="report", report_only=True,
+                  probe_paths=["/nonexistent-headroom-probe"])
+
+
+def test_root_values_become_option_detail(home, policy):
+    c = CleanerDef(id="s", label="S", category="System", options=[])
+    ctx = ScanContext(policy=policy, root_values={
+        "snap.retain": 3,
+        "timeshift.info": {"snapshots": 2, "device": "sda1 (sda)", "free_bytes": 35200000000}})
+    (r,) = scan_option(_info_option("snap.retain"), c, ctx)
+    assert r.detail == "Currently keeping 3 revisions"
+    (r,) = scan_option(_info_option("timeshift.info"), c, ctx)
+    assert r.detail == "2 snapshots on sda1 (sda), 35.2 GB free"
+
+
+def test_root_values_absent_or_malformed_give_no_detail(home, policy):
+    c = CleanerDef(id="s", label="S", category="System", options=[])
+    for values in ({}, {"snap.retain": "3"}, {"snap.retain": True},
+                   {"timeshift.info": {"snapshots": "2"}}, {"timeshift.info": 7}):
+        oid = "snap.retain" if "snap.retain" in values else "timeshift.info"
+        rows = scan_option(_info_option(oid), c, ScanContext(policy=policy, root_values=values))
+        assert all(r.detail is None for r in rows)

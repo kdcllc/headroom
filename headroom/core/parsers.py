@@ -147,3 +147,35 @@ def estimate_unused_flatpak(runtimes_out: str, apps_out: str) -> tuple[int, list
         total += size
         names.append(f"{rid}//{branch}")
     return total, names
+
+
+def parse_snap_retain(output: str) -> int | None:
+    """``snap get system refresh.retain`` -> the number of kept revisions (2-20)."""
+    text = (output or "").strip()
+    return int(text) if text.isascii() and text.isdigit() and 2 <= int(text) <= 20 else None
+
+
+_TS_UNITS = {"b": 1, "kb": 1000, "mb": 1000**2, "gb": 1000**3, "tb": 1000**4,
+             "kib": 1024, "mib": 1024**2, "gib": 1024**3, "tib": 1024**4}
+
+
+def parse_timeshift_list(output: str) -> dict[str, int | str | None] | None:
+    """``timeshift --list`` -> {snapshots, device, free_bytes}, or None if unparseable.
+
+    Mirrors the helper's in-root parser. ``free_bytes`` is None when the output
+    states no free space (e.g. no snapshots). Snapshot sizes are never printed.
+    """
+    text = output or ""
+    dev = re.search(r"^Device\s*:\s*(\S[^\n]*?)\s*$", text, re.M)
+    if not dev or dev.group(1) == "Not Selected" or len(dev.group(1)) > 120:
+        return None
+    rows = re.findall(r"^\d+\s+>\s", text, re.M)
+    m = re.search(r"^(\d+) snapshots?, (\d+(?:\.\d+)?)\s*([KMGT]i?B|B) free\s*$", text, re.M)
+    if m:
+        count: int = int(m.group(1))
+        free: int | None = int(float(m.group(2)) * _TS_UNITS[m.group(3).lower()])
+    elif rows or "No snapshots" in text:
+        count, free = len(rows), None
+    else:
+        return None
+    return {"snapshots": count, "device": dev.group(1), "free_bytes": free}

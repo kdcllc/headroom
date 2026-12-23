@@ -50,6 +50,8 @@ PROC = "/proc"
 TMP_SKIP = (".X11-unix", ".ICE-unix", ".XIM-unix", ".font-unix", ".Test-unix",
             "systemd-private-", "snap-private-tmp", ".X0-lock", ".X1-lock", "tmux-")
 ROTATED_RE = re.compile(r"(\.(gz|xz|bz2|zst|old)|\.\d+(\.(gz|xz|bz2|zst))?)$")
+# logs.rotated deletes exactly what the preview shows: *.gz, *.[0-9], *.old
+SPEC_ROTATED_RE = re.compile(r"\.(gz|old|[0-9])$")
 SNAP_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
 PKG_RE = re.compile(r"^[a-z0-9][a-z0-9+.-]*(:[a-z0-9-]+)?$")
 
@@ -60,7 +62,7 @@ PARAMS = {
     "apt.autoremove": {},
     "apt.lists": {},
     "journal.vacuum": {"size_mb": ("int", 50, 100000, 200), "days": ("int", 1, 3650, 14)},
-    "journal.cap": {"max_mb": ("int", 100, 100000, 500)},
+    "journal.cap": {"max_mb": ("int", 50, 100000, 500)},
     "logs.rotated": {},
     "logs.truncate_large": {"threshold_mb": ("int", 500, 1000000, 500)},
     "snap.disabled": {},
@@ -437,6 +439,31 @@ def parse_apt_removals(text):
     return pkgs
 
 
+def parse_snap_retain(text):
+    t = (text or "").strip()
+    return int(t) if t.isascii() and t.isdigit() and 2 <= int(t) <= 20 else None
+
+
+_FREE_UNITS = {"b": 1, "kb": 1000, "mb": 1000**2, "gb": 1000**3, "tb": 1000**4,
+               "kib": 1024, "mib": 1024**2, "gib": 1024**3, "tib": 1024**4}
+
+
+def parse_timeshift_list(text):
+    """``timeshift --list`` -> {snapshots, device, free_bytes} or None."""
+    text = text or ""
+    dev = re.search(r"^Device\s*:\s*(\S[^\n]*?)\s*$", text, re.M)
+    if not dev or dev.group(1) == "Not Selected" or len(dev.group(1)) > 120:
+        return None
+    m = re.search(r"^(\d+) snapshots?, (\d+(?:\.\d+)?)\s*([KMGT]i?B|B) free\s*$", text, re.M)
+    if m:
+        count, free = int(m.group(1)), int(float(m.group(2)) * _FREE_UNITS[m.group(3).lower()])
+    elif re.search(r"^\d+\s+>\s", text, re.M) or "No snapshots" in text:
+        count, free = len(re.findall(r"^\d+\s+>\s", text, re.M)), None
+    else:
+        return None
+    return {"snapshots": count, "device": dev.group(1), "free_bytes": free}
+
+
 def parse_docker_reclaimed(text):
     m = re.search(r"(?:Total reclaimed space|Total):\s*([\d.]+)\s*([kKMGT]?B)", text or "")
     return int(float(m.group(1)) * _DEC[m.group(2).lower()]) if m else 0
@@ -535,7 +562,10 @@ def act_logs_rotated(p, dry=False):
     def visit(rel, st, is_dir):
         if is_dir:
             return rel.split("/")[0] != "journal"
-        return bool(ROTATED_RE.search(rel)) and not rel.startswith("journal/")
+        # the preview's safe_glob skips dot-files, so the deletion set does too
+        base = rel.rsplit("/", 1)[-1]
+        return (bool(SPEC_ROTATED_RE.search(rel)) and not base.startswith(".")
+                and not rel.startswith("journal/"))
     return from_counter("logs.rotated", walk_files(VAR_LOG, visit, Counter(), dry))
 
 
@@ -799,6 +829,23 @@ DRY_SIZERS = {
 }
 
 
+def scan_values():
+    """Non-size values (snap refresh.retain, Timeshift summary). Read-only; failures yield nothing."""
+    out = []
+    if have("snap"):
+        rc, txt, _ = run(["snap", "get", "system", "refresh.retain"], timeout=60)
+        n = parse_snap_retain(txt) if rc == 0 else None
+        if n is not None:
+            out.append({"id": "snap.retain", "value": n})
+    if have("timeshift"):
+        # read-only listing; as root it mounts the backup device temporarily, as Timeshift's CLI does
+        rc, txt, _ = run(["timeshift", "--list"], timeout=60)
+        info = parse_timeshift_list(txt) if rc == 0 else None
+        if info is not None:
+            out.append({"id": "timeshift.info", "value": info})
+    return out
+
+
 def scan():
     """Sizes for root-only items. Read-only."""
     out = []
@@ -813,6 +860,10 @@ def scan():
             out.append({"id": aid, "size_bytes": fn(defaults[aid], dry=True)["freed_bytes"]})
         except OSError:
             pass
+    try:
+        out.extend(scan_values())
+    except (ValueError, KeyError):
+        pass
     if have("docker"):
         rc, df, _ = run(["docker", "system", "df", "--format", "{{json .}}"], timeout=120)
         if rc == 0:

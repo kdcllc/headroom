@@ -183,6 +183,7 @@ class ScanContext:
     now: float = field(default_factory=time.time)
     run_probes: bool = True
     root_sizes: dict[str, int] = field(default_factory=dict)  # from helper --scan
+    root_values: dict[str, Any] = field(default_factory=dict)  # non-size values, same scan
 
 
 def _excluded(path: str, base: str, patterns: Iterable[str]) -> bool:
@@ -382,10 +383,11 @@ def scan_option(option: Option, cleaner: CleanerDef, ctx: ScanContext) -> list[S
 
     if option.root or option.probe or option.probe_paths:
         _size_probe(base, option, ctx)
+        base.detail = base.detail or _root_value_detail(option, ctx)
         if option.targets:
             base.entries = entries
         if option.report_only:
-            return [base] if (base.size or not base.size_known) else []
+            return [base] if (base.size or not base.size_known or base.detail) else []
         return [base] if (base.size or not base.size_known or base.root_actions or base.commands) else []
 
     if option.split:
@@ -503,6 +505,31 @@ def root_size_for(option: Option, ctx: ScanContext) -> int | None:
     for action in (option.root_action, option.root_fallback):
         if action and action["id"] in ctx.root_sizes:
             return ctx.root_sizes[action["id"]]
+    return None
+
+
+def _fmt_bytes(n: int) -> str:
+    size = float(n)
+    for unit in ("B", "KB", "MB", "GB"):
+        if size < 1000:
+            return f"{size:.0f} {unit}" if unit == "B" else f"{size:.1f} {unit}"
+        size /= 1000
+    return f"{size:.1f} TB"
+
+
+def _root_value_detail(option: Option, ctx: ScanContext) -> str | None:
+    """Option detail from a non-size helper ``--scan`` value (snap.retain, timeshift.info)."""
+    value = ctx.root_values.get(option.id)
+    if option.id == "snap.retain" and isinstance(value, int) and not isinstance(value, bool):
+        return _("Currently keeping {n} revisions").format(n=value)
+    if option.id == "timeshift.info" and isinstance(value, dict):
+        n, dev, free = value.get("snapshots"), value.get("device"), value.get("free_bytes")
+        if not isinstance(n, int) or not isinstance(dev, str):
+            return None
+        text = _("{n} snapshots on {device}").format(n=n, device=dev)
+        if isinstance(free, int):
+            text += _(", {free} free").format(free=_fmt_bytes(free))
+        return text
     return None
 
 

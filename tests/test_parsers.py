@@ -1,3 +1,5 @@
+import pytest
+
 from headroom.core import parsers
 
 from .conftest import fixture_text
@@ -60,3 +62,30 @@ def test_flatpak_lists():
     assert names == ["org.kde.Platform//5.15-22.08"]
     assert size == 1_200_000_000
     assert parsers.parse_glib_size("12 bytes") == 12
+
+
+def test_parse_snap_retain():
+    assert parsers.parse_snap_retain(fixture_text("snap_get_refresh_retain.txt")) == 3
+    for bad in ("", "abc", "1", "99", "-3", "3 4", "²"):
+        assert parsers.parse_snap_retain(bad) is None
+
+
+def test_parse_timeshift_list_two_snapshots():
+    # Format: linuxmint/timeshift src/Core/SnapshotRepo.vala print_status() + src/AppConsole.vala
+    assert parsers.parse_timeshift_list(fixture_text("timeshift_list.txt")) == {
+        "snapshots": 2, "device": "sda1 (sda)", "free_bytes": 35200000000}
+
+
+def test_parse_timeshift_list_zero_snapshots():
+    out = ("Device : sda1 (sda)\nUUID   : u\nPath   : /media/x\nMode   : RSYNC\n"
+           "Status : No snapshots on this device\nFirst snapshot requires: 12.0 GB\n\n"
+           "No snapshots found\n")
+    assert parsers.parse_timeshift_list(out) == {"snapshots": 0, "device": "sda1 (sda)",
+                                                 "free_bytes": None}
+
+
+@pytest.mark.parametrize("out", ["", "Device : Not Selected\n\nNo snapshots found\n",
+                                 "garbage\x00\x01 not timeshift", "Device : sda1\nnothing else\n",
+                                 "Device : x\n1 snapshots, 1.2.3 GB free\n", "²"])
+def test_parse_timeshift_list_unusable(out):
+    assert parsers.parse_timeshift_list(out) is None

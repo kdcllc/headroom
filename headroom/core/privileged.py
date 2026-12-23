@@ -105,11 +105,21 @@ def run_plan(actions: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return lines
 
 
+def scan_all() -> tuple[dict[str, int], dict[str, Any]]:
+    """One helper ``--scan``: (sizes of root-only items, non-size values by id)."""
+    cp = _invoke(["--scan"], None)
+    sizes: dict[str, int] = {}
+    values: dict[str, Any] = {}
+    for line in _parse_lines(cp.stdout):
+        if "id" not in line:
+            continue
+        if isinstance(line.get("size_bytes"), int):
+            sizes[line["id"]] = line["size_bytes"]
+        elif "value" in line:
+            values[line["id"]] = line["value"]
+    return sizes, values
+
+
 def scan_sizes() -> dict[str, int]:
     """Sizes of root-only items (helper ``--scan``)."""
-    cp = _invoke(["--scan"], None)
-    out = {}
-    for line in _parse_lines(cp.stdout):
-        if "id" in line and isinstance(line.get("size_bytes"), int):
-            out[line["id"]] = line["size_bytes"]
-    return out
+    return scan_all()[0]

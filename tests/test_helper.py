@@ -258,3 +258,117 @@ def test_execute_continues_after_failure(helper, monkeypatch, capsys):
     monkeypatch.setattr(helper, "APT_ARCHIVES", "/nonexistent")
     lines = helper.execute([("crash.var", {}), ("apt.clean", {})])
     assert [line["ok"] for line in lines] == [False, True]
+
+
+@pytest.mark.parametrize("mb,ok", [(49, False), (50, True), (99, True), (100000, True),
+                                   (100001, False)])
+def test_journal_cap_bounds(helper, mb, ok):
+    plan = {"actions": [{"id": "journal.cap", "max_mb": mb}]}
+    if ok:
+        assert helper.validate_plan(plan) == [("journal.cap", {"max_mb": mb})]
+    else:
+        with pytest.raises(helper.PlanError, match="out of range"):
+            helper.validate_plan(plan)
+
+
+ROTATED_KEEP = ("syslog", "syslog.12", "kern.log.xz", "auth.log.bz2", "x.zst", "dpkg.log.2.xz",
+                "journal/x.gz", ".hidden.gz")
+ROTATED_DELETE = ("a.gz", "a.1", "a.old", "sub/b.gz")
+
+
+def _fake_var_log(tmp_path, names, size=100):
+    log = tmp_path / "log"
+    for name in names:
+        write(log / name, b"x" * size)
+    return log
+
+
+def test_logs_rotated_matches_spec_set(helper, monkeypatch, tmp_path):
+    log = _fake_var_log(tmp_path, ROTATED_DELETE + ROTATED_KEEP)
+    monkeypatch.setattr(helper, "VAR_LOG", str(log))
+    r = helper.act_logs_rotated({})
+    assert r["ok"] and r["files"] == len(ROTATED_DELETE)
+    assert not any((log / n).exists() for n in ROTATED_DELETE)
+    assert all((log / n).exists() for n in ROTATED_KEEP)
+
+
+def test_logs_rotated_deletion_set_equals_preview(helper, monkeypatch, tmp_path):
+    import json as _json
+
+    from headroom.core.scanner import safe_glob
+    log = _fake_var_log(tmp_path, ROTATED_DELETE + ROTATED_KEEP)
+    data = os.path.join(os.path.dirname(HELPER), "..", "data", "cleaners", "system.json")
+    with open(data, encoding="utf-8") as fh:
+        opt = next(o for c in _json.load(fh) for o in c["options"] if o["id"] == "logs.rotated")
+    previewed = set()
+    for pattern in opt["probe_paths"]:
+        previewed |= {os.path.relpath(m, log) for m in safe_glob(pattern.replace("/var/log", str(log)))}
+    previewed = {p for p in previewed if not p.startswith("journal/")}  # helper skips the journal
+    monkeypatch.setattr(helper, "VAR_LOG", str(log))
+    helper.act_logs_rotated({})
+    deleted = {n for n in ROTATED_DELETE + ROTATED_KEEP if not (log / n).exists()}
+    assert deleted == previewed == set(ROTATED_DELETE)
+
+
+def test_truncate_large_leaves_rotated_and_compressed(helper, monkeypatch, tmp_path):
+    big = 3 * 1024 * 1024
+    names = ("kern.log.xz", "syslog.12", "syslog", "old.log.gz")
+    log = _fake_var_log(tmp_path, names, size=big)
+    monkeypatch.setattr(helper, "VAR_LOG", str(log))
+    r = helper.act_logs_truncate_large({"threshold_mb": 1})
+    assert r["ok"]
+    assert (log / "syslog").stat().st_size == 0
+    for n in ("kern.log.xz", "syslog.12", "old.log.gz"):
+        assert (log / n).stat().st_size == big
+
+
+def _scan_run(monkeypatch, helper, outputs):
+    """Mock run(): outputs maps argv tuple -> (rc, out); records timeouts."""
+    timeouts = {}
+
+    def fake_run(argv, timeout=1800, extra_env=None):
+        timeouts[tuple(argv)] = timeout
+        return (*outputs.get(tuple(argv), (1, "")), "")
+    monkeypatch.setattr(helper, "run", fake_run)
+    monkeypatch.setattr(helper, "have", lambda tool: tool in ("snap", "timeshift"))
+    return timeouts
+
+
+def test_scan_values_snap_retain_and_timeshift(helper, monkeypatch):
+    timeouts = _scan_run(monkeypatch, helper, {
+        ("snap", "get", "system", "refresh.retain"): (0, fixture_text("snap_get_refresh_retain.txt")),
+        ("timeshift", "--list"): (0, fixture_text("timeshift_list.txt")),
+    })
+    assert helper.scan_values() == [
+        {"id": "snap.retain", "value": 3},
+        {"id": "timeshift.info", "value": {"snapshots": 2, "device": "sda1 (sda)",
+                                           "free_bytes": 35200000000}},
+    ]
+    assert timeouts[("snap", "get", "system", "refresh.retain")] == 60
+    assert timeouts[("timeshift", "--list")] == 60
+
+
+@pytest.mark.parametrize("rc,out", [(1, ""), (1, "error: no such option"), (0, "garbage\n"), (0, ""),
+                                    (0, "Device : Not Selected\n"), (0, "Device : Not Selected\n\nNo snapshots found\n"),
+                                    (0, "Device : x\n1 snapshots, 1.2.3 GB free\n"), (0, "²")])
+def test_scan_values_failures_yield_nothing(helper, monkeypatch, rc, out):
+    _scan_run(monkeypatch, helper, {("snap", "get", "system", "refresh.retain"): (rc, out),
+                                    ("timeshift", "--list"): (rc, out)})
+    assert helper.scan_values() == []
+
+
+def test_scan_values_tools_missing(helper, monkeypatch):
+    _scan_run(monkeypatch, helper, {})
+    monkeypatch.setattr(helper, "have", lambda tool: False)
+    assert helper.scan_values() == []
+    assert helper.calls == []
+
+
+def test_scan_emits_values(helper, monkeypatch, tmp_path):
+    for name in ("APT_ARCHIVES", "VAR_LOG", "SNAP_CACHE", "VAR_CRASH", "VAR_TMP", "TMP",
+                 "MAN_CACHE", "FONT_CACHE", "SNAPS_DIR"):
+        monkeypatch.setattr(helper, name, str(tmp_path / "none"))
+    monkeypatch.setattr(helper, "COREDUMP_DIRS", ())
+    monkeypatch.setattr(helper, "scan_values", lambda: [{"id": "snap.retain", "value": 4}])
+    lines = helper.scan()
+    assert {"id": "snap.retain", "value": 4} in lines
