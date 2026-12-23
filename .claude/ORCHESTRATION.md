@@ -36,7 +36,7 @@ context window, and suffers from:
 | **Agentic laziness** (optimism creep) | Desire to "finish" | Declares the job done after partial progress; cuts corners, skips edge cases | Nothing advances without an evaluator PASS against acceptance criteria written at planning time; the `task-criteria` floor fails any completion claim the evidence contradicts (F5) |
 | **Self-preferential bias** (self-review blindness, sunk cost) | Reviewing, or invested in, its own work | Misses obvious issues; reluctant to reject its own output | Evaluators are separate subagents with no stake in the outcome whose scores start low and must be earned; fix cycle 2 rotates to a different model family, and continuation-ladder arbitration uses a different-family frontier model when one is reachable |
 | **Goal drift** | Constraints fade across many turns and compactions | Late work no longer matches the original objective | `goal.md` and the task files hold the objective, constraints, and acceptance criteria on disk; every spawn receives them in its context package, and every fix is re-evaluated against them (Mandatory Re-Evaluate Invariants) |
-| **Context fatigue** | Long conversations exhaust attention | Late tasks get less quality | Fresh context per subagent; the orchestrator recommends compaction or a fresh session once its context window is about 60% full, then resumes from `goal.md`, `progress.md` and the orchestration log (feature `reference/resume.md`) |
+| **Context fatigue** | Long conversations exhaust attention | Late tasks get less quality | Fresh context per subagent; the orchestrator recommends compaction or a fresh session once its context window is about 60% full, then resumes from `goal.md`, `progress.md` and the orchestration log (feature `reference/resume.md`; Codex-only installs: § Workflow State Tracking) |
 
 ### The Solution: Separation of Concerns
 
@@ -70,7 +70,7 @@ No subagent inherits the fatigue, sunk cost, or drifted assumptions of the sessi
 spawned it. The orchestrator itself is still one long session, which is why its state
 lives in files rather than in the conversation.
 
-Exception for re-checks: the evaluator is resumed with a delta prompt listing the applied fixes (Phase 4/5 deltas list the applied fixes plus every earlier required-fixes list); Phase 3 deltas quote newly written passages and Phase 3 attempt 3 is a fresh spawn per `reference/goal-revisions.md`. The implementer may be resumed for fix cycle 1 only (cycles 2–3
+Exception for re-checks: the evaluator is resumed with a delta prompt listing the applied fixes (Phase 4/5 deltas list the applied fixes plus every earlier required-fixes list); Phase 3 deltas quote newly written passages and Phase 3 attempt 3 is a fresh spawn per `reference/goal-revisions.md`. Delta prompts still carry `## Budget` and `## Context contract`. The implementer may be resumed for fix cycle 1 only (cycles 2–3
 are fresh spawns) except a line-patch-only NEEDS FIXES verdict (every required fix
 tagged `[line-patch]`) resumes the same executor (`implementer`/`test-writer`) in
 apply-verbatim mode on any cycle without model rotation, still counting toward the
@@ -148,6 +148,7 @@ At the same moment the orchestrator saves `git rev-parse HEAD` to
 | `task-criteria` | Reference | Criteria for task evaluation |
 | `qa-criteria` | Reference | Criteria for user-facing QA evaluation |
 | `test-ladder` | Supporting | New tests → impacted tests mid-cycle; full suites (rung 3) only at cycle end |
+| `dispatch-budget` | Reference | Read before every spawn: tier/scaffold, `## Budget`, `## Context contract` |
 | `align-docs` | Coordinator | Phase 6: evaluator-gated sync of all docs to shipped code (docs-only) |
 | `ship-pr` | Delivery | Phase 7: draft + create the PR/MR on the project's forge, or hand over (approval-gated) |
 | `python-testing-patterns` | Supporting | Pytest and TDD practices (`wshobson/agents`) |
@@ -156,7 +157,7 @@ At the same moment the orchestrator saves `git rev-parse HEAD` to
 | `pytest-coverage` | Supporting | Pytest coverage practices (`github/awesome-copilot`) |
 | `github-actions-templates` | Supporting | GitHub Actions workflow patterns (`wshobson/agents`) |
 
-> `goal-criteria`, `task-criteria`, `qa-criteria`, `test-ladder`, `align-docs`,
+> `goal-criteria`, `task-criteria`, `qa-criteria`, `test-ladder`, `dispatch-budget`, `align-docs`,
 > `ship-pr`, and `auto-loop` set `disable-model-invocation: true` — they load via
 > `/name` or a cited path, not session-start auto-discovery. `feature`,
 > `research`, and `memory-capture` remain auto-invocable.
@@ -175,7 +176,7 @@ At the same moment the orchestrator saves `git rev-parse HEAD` to
 | `evidence-collector` | Evidence-only gatherer | Smoke + optional visual QA index (no verdicts) | light, effort medium |
 | `implementer` | Focused, checklist-driven | Implementation + fixes | light, effort medium |
 | `test-writer` | Coverage-obsessed | Test creation, all external services mocked | light, effort medium |
-| `terminal` | Compact command runner | Any Bash or PowerShell command — returns only the result the caller asked for | fast, effort low |
+| `terminal` | Compact command runner | Runs only the Bash or PowerShell command in its spawn prompt, under the harness's normal approval and sandbox settings — returns only the result the caller asked for | fast, effort low |
 | `diagnostician` | Analytical, diagnosis-only | Root-cause analysis after fix-cycle exhaustion — no code writes | frontier, effort xhigh |
 
 The roster is seven subagents — `evaluator`, `qa-evaluator`, `evidence-collector`,
@@ -292,7 +293,8 @@ shape, existing patterns to follow, priority.
 
 **Phase 2 — Goal creation (with decision gates).** Before recall, the orchestrator runs
 `_kit/memory.sh prune --apply` once to delete finished `_memory/work/` folders whose records
-are committed and merged (memory protocol, Prune). Create `_memory/work/goals/[name]/` and write
+are committed and merged; a goal whose `progress.md` status is not `done` is kept
+(`keep:progress:<status>`; memory protocol, Prune). Create `_memory/work/goals/[name]/` and write
 `goal.md`. For each task: if multiple viable approaches exist, present them to the
 user and WAIT for the decision; only then create the task file. Each task file carries
 `## Acceptance Criteria` (criterion + verification method each); the Phase 3 evaluator
@@ -364,8 +366,8 @@ fixes are made and the orchestrator proceeds without re-verification. A reported
 out-of-fence defect in a completed task's files becomes a corrective task per
 `reference/corrective-tasks.md`. At each task or ready-group boundary, when the harness
 reports the main session past ~60% of its context window, recommend compaction or a fresh
-session to the user (e.g. Claude Code `/compact`; other harnesses: start a new chat and
-resume per the feature skill's `reference/resume.md`, from `progress.md`, `goal.md` and the orchestration log) — never compact automatically; log the
+session to the user (`/compact`, or a new chat to
+resume per the feature skill's `reference/resume.md`, from `progress.md`; Codex-only: § Workflow State Tracking) — never compact automatically; log the
 recommendation via `note`.
 
 **Phase 5 — Final audit (mandatory re-audit loop).** All tasks complete → final
@@ -616,6 +618,8 @@ Every subagent invocation requires a complete context package:
 │  SECTION 4: CONSTRAINTS                                           │
 │  "## Write fence" (the task's `writes` block copied verbatim)     │
 │  "## Model" (requested ID · tier · rotation)                      │
+│  "## Budget" (tokens · context_cap · usd · wall_clock)            │
+│  "## Context contract" (cap · refs · return ≤ 2 KB)               │
 │  "## Rules" or "## Critical Requirements"                         │
 │  - Must do X (e.g. reuse shared core modules)                     │
 │  - Must NOT do Y (e.g. re-implement auth, hit live services)      │
@@ -625,6 +629,17 @@ Every subagent invocation requires a complete context package:
 │  "[Exact structure expected in response]"                         │
 └───────────────────────────────────────────────────────────────────┘
 ```
+
+`## Budget` and `## Context contract` are required in every package. `## Budget` carries `tokens`,
+`context_cap` (bytes), `usd`, `wall_clock` and `remaining_story_budget` (`unknown` / `n/a` if unknown).
+Tiers: frontier (`full`) 40000 tokens / 6000 bytes; light (`full`)
+20000 / 15000; fast (`full`) 4000 / 2000; the Claude Code and Cursor model map repeats
+them in `## Dispatch budgets`. `## Context contract`: body ≤ `context_cap`; `path:line-range`
+references with ≤ 40 quoted lines; no pasted logs or whole files; only matching rule files; return
+≤ 2 KB plus paths to full outputs under `_memory/work/goals/<goal>/evidence/`. Frontier roles get a
+full step list by default (thin `## Rules` is the opt-in), as do light and fast roles. Long jobs: name the expected duration;
+detach anything past the tool maximum. Outside Codex, read `.claude/skills/dispatch-budget/SKILL.md`
+before each spawn. Checks warn and never block.
 
 ### Orchestration log (spawn ledger)
 
@@ -652,6 +667,13 @@ Four subcommands (`--help` lists every flag):
   appends `### <ts> — SPAWN A (P) [#NN]` plus bullet lines for agent · model requested,
   why, writes claim, expected output, and `context: <path> · context_chars: <N>` (N =
   measured file bytes).
+  The optional `--budget-tokens N` and
+  `--context-cap B` flags add one `- budget: budget_tokens: N ·
+  context_cap: B · over_cap: <yes|no|n/a> · contract: <present|missing-budget|missing-contract|missing-both>`
+  line after the context line. Stderr warns
+  `CONTRACT-MISSING` on every spawn whose context file
+  lacks a section (flags or not) and `CONTEXT-OVER-CAP` when the file exceeds B; exit stays 0, never a
+  block. Entries without the flags are unchanged.
 - **After return** — `outcome --goal G --spawn NN --report _memory/work/goals/G/spawns/NN-report.md --verdict "V" --model-reported "M" [--note …] [--work-chars C]`
   appends `- OUTCOME [#NN]: V · model reported: M · model_check: <match|MISMATCH|unverified> · report: <path> · report_chars: <R> · io_est_tokens: <T> · work_read_chars: <C|n/a> · work_est_tokens: <W|n/a> · running io: <X> · running work: <Y>`
   where `model_check` compares provider **families** (not exact IDs) for the SPAWN
@@ -664,6 +686,8 @@ Four subcommands (`--help` lists every flag):
   that agent once with the model restated; a second `MISMATCH` on the same verdict →
   escalate (do not accept the verdict). Worker spawns (`implementer`, `test-writer`,
   `evidence-collector`, `terminal`): log and continue. `unverified`: logged only.
+  When the spawn has a numeric budget, the outcome ends with `· over_budget: <yes|no|n/a>`
+  (`work_est_tokens` against N; a warning, never a block).
   `io_est_tokens` T = (`context_chars` + `report_chars`) / 4 — orchestrator I/O proxy
   (chars/4), not the subagent's spend — and `work_est_tokens` W comes from the Footprint
   `files_read` line (W = C/4; `n/a` if missing/malformed — flag to the evaluator;
@@ -858,7 +882,7 @@ flowchart TD
 | Max iterations per run | 10 (argument to the loop driver (`loop.sh`)) |
 | Per-story attempt cap | 3, then blocked + escalation entry |
 | Circuit breaker | per slot: retire after 3 consecutive no-commit reaps or 5 identical failure signatures (run continues); every slot retired stops the run — exit 3 if any signature-retirement, else 2 |
-| Model breaker | CLOSED/OPEN/HALF-OPEN on anchored rate-limit detection; 600s cooldown, 2 successes to close; falls down the loop model chain, omit-pin at chain end; OPEN sleeps instead of hammering; rate-limited passes CB1-exempt; upward probe of chain[0] after a fallback — first delay 1800 s, doubling with 1800 s floor, 14400 s (4 h) cap; success stays on chain[0], failure restores the pre-probe model (shared across slots) |
+| Model breaker | CLOSED/OPEN/HALF-OPEN on anchored rate-limit detection; 600s cooldown, 2 successes to close; falls down the loop model chain, omit-pin at chain end; OPEN sleeps instead of hammering; rate-limited passes CB1-exempt; upward probe of chain[0] after a fallback — first delay 1800 s, doubling with 1800 s floor, 14400 s (4 h) cap; success stays on chain[0], failure restores the pre-probe model exactly, including the empty (omit-pin) model at chain end (shared across slots); stale results ignored — each slot carries the breaker's `probeEpoch` from dispatch, which advances on every chain advance, probe start and failed-probe restore, and a result from an older epoch changes no state |
 | Exit condition | driver-dispatched runs: the driver's own backlog re-scan, gated on zero quarantined branches (exit 0); manual runs: explicit `<promise>COMPLETE</promise>` sentinel — never inferred from prose |
 | Merge gate | evaluator PASS + green ladder rungs 1–2 before any commit; rung 3 per story after that story's Phase 5 audit, before that story's commit |
 | Docs | align-docs (Phase 6) runs per story — doc updates land in the story's commit |
@@ -924,13 +948,13 @@ flowchart TD
 
 | Workflow | Read | Write |
 |----------|------|-------|
-| **Feature** | Once before Phase 2; ids in `goal.md` `## Recalled memory` | After Phase 5 APPROVED + green QC — one `goal-summary` + 0–3 `decision`/`pitfall` via `_kit/memory.*` |
+| **Feature** | Once in Phase 2, after Prune and the unfinished-goal offer; ids in `goal.md` `## Recalled memory` | After Phase 5 APPROVED + green QC — one `goal-summary` + 0–3 `decision`/`pitfall` via `_kit/memory.*` |
 | **Research** | Phase 1 → `_memory/work/research/<topic>/recalled-memory.md`; Phase 4 copies ids into the new goal | One `research-ingest` after Phase 2 ingestion review |
-| **Loop (manual)** | Feature recall once before Phase 2 in the iteration | Direct `_kit/memory.sh add`; new record paths in the story commit |
-| **Loop (dispatched)** | At `LOOP_WORKTREE=0`: feature recall once before Phase 2 in the slot; at `LOOP_WORKTREE=1`: empty recall (no `_kit/` in slot worktrees) | Proposals in `<outbox>/memory/*.md`; integrator **step 3b** at reap end |
+| **Loop (manual)** | Feature recall once in Phase 2 (after Prune and the unfinished-goal offer) in the iteration | Direct `_kit/memory.sh add`; new record paths in the story commit |
+| **Loop (dispatched)** | At `LOOP_WORKTREE=0`: feature recall once in Phase 2 (after Prune and the unfinished-goal offer) in the slot; at `LOOP_WORKTREE=1`: empty recall (no `_kit/` in slot worktrees) | Proposals in `<outbox>/memory/*.md`; integrator **step 3b** at reap end |
 | **Capture** | Optional recall when distilling a session | `memory-capture` skill: `_kit/memory.sh capture` → scope confirm → distill → `add` → `check`; gitignored `_memory/raw/` |
 | **Back-fill** | Optional recall before a one-time legacy import | `_kit/memory.sh backfill --plan` (no writes), review output, then `--apply`; sources under `_memory/work/goals/`, `_memory/work/research/`, and `_memory/loop/ESCALATIONS.md` plus `_memory/loop/archive/`; closed signals — the kit writes the `ARCHIVED:` note and `_memory/work/research/<topic>/ingested`; a human adds the escalation `resolved:` line — see `_memory/README.md` (`backfill`, **Closed signals**); one-time transcript import via `memory-capture` (runbook: `.claude/skills/feature/reference/memory-capture.md`; Codex-only installs: run `capture` per `_memory/README.md` and distill from a Claude Code, Cursor or Copilot session) |
-| **Prune** | — | Feature Phase 2 start, before recall: `_kit/memory.sh prune --apply` deletes `_memory/work/goals/<goal>/` and `_memory/work/research/<topic>/` folders whose archived record ids are all committed in `HEAD` and on the remote default branch when one exists; uncommitted, unmerged or unarchived folders are kept with a reason; preview with `--plan` — see `_memory/README.md` (`prune`) |
+| **Prune** | — | Feature Phase 2 start, before recall: `_kit/memory.sh prune --apply` deletes `_memory/work/goals/<goal>/` and `_memory/work/research/<topic>/` folders whose archived record ids are all committed in `HEAD` and on the remote default branch when one exists; uncommitted, unmerged or unarchived folders are kept with a reason, and so are unfinished goals (`progress.md` status not `done`, `keep:progress:<status>`); preview with `--plan` — see `_memory/README.md` (`prune`) |
 
 Before committing memory records, run `_kit/memory.sh check <paths>`, or
 `check --staged` for everything staged. Exit **3** means the gate failed (secret, hash/id mismatch,
@@ -973,7 +997,7 @@ installs have no kit skills tree (no protocol copy on disk).
 ├── skills/
 │   ├── feature/       # Feature coordination
 │   │   ├── SKILL.md
-│   │   ├── reference/{continuation-ladder.md,preflight.md,ready-groups.md,degraded-mode.md,memory-protocol.md,memory-capture.md,resume.md,goal-revisions.md,corrective-tasks.md,fix-cycles.md}
+│   │   ├── reference/{continuation-ladder.md,preflight.md,ready-groups.md,degraded-mode.md,memory-protocol.md,progress-line.md,memory-capture.md,resume.md,goal-revisions.md,corrective-tasks.md,fix-cycles.md}
 │   │   └── templates/{goal.md,task.md,progress.md}
 │   │
 │   ├── memory-capture/SKILL.md       # Session transcript distillation
@@ -986,6 +1010,7 @@ installs have no kit skills tree (no protocol copy on disk).
 │   ├── task-criteria/SKILL.md         # Task evaluation criteria
 │   ├── qa-criteria/SKILL.md           # User-facing QA evaluation criteria
 │   ├── test-ladder/SKILL.md    # Rungs 1–2 mid-cycle, rung 3 at cycle end
+│   ├── dispatch-budget/SKILL.md # Tier scaffold, ## Budget and ## Context contract per spawn
 │   ├── align-docs/SKILL.md            # Phase 6: evaluator-gated doc sync
 │   ├── ship-pr/SKILL.md       # Phase 7: approval-gated PR creation
 │   └── auto-loop/SKILL.md             # One autonomous iteration (if loop enabled)
@@ -1003,6 +1028,7 @@ _memory/loop/attempts/                # Attempt dossiers per story (runtime, git
 _kit/{log-spawn.sh,log-spawn.cmd}  # Single-copy tools: orchestration-log writer + Windows launcher
 _kit/{memory.sh,memory.cmd}  # Single-copy tools: memory store (add / index / search / show / redact / check / rm / capture / backfill / prune)
 _kit/{trace-lint.sh,trace-lint.cmd}  # Single-copy tools: consumer-trace lint + Windows launcher
+_kit/{budget-stats.sh,budget-stats.cmd}  # Single-copy tools: dispatch-budget statistics + Windows launcher
 _memory/records/ · _memory/quarantine/  # Tracked memory records (immutable, one per file) — see _memory/README.md
 _memory/research/               # Tracked research briefs (<topic>.md) + README.md status index (orchestrator-owned)
 _memory/work/                   # Gitignored in-flight goal and research scratch (research: work/research/<topic>/) — see _memory/README.md
@@ -1011,6 +1037,8 @@ _memory/.index/ · _memory/raw/  # Derived index; capture output, ledgers and dr
 _loop/{loop.sh,loop.cmd,breaker.sh,PROMPT.md}  # Headless loop driver (if enabled)
 ```
 - Supporting project skills available under `.claude/skills/`: `python-testing-patterns`, `python-design-patterns`, `python-code-style`, `pytest-coverage`, and `github-actions-templates` (installed project-locally under `.agents/skills/`).
+
+On Codex-only installs, which ship no kit skills tree, the `skills/` branch above is absent, including the feature skill's `templates/progress.md` and `reference/resume.md` named on the `progress.md` line; write and resume `progress.md` per § Workflow State Tracking.
 
 ### Critical Reference Files
 
@@ -1121,6 +1149,8 @@ Evaluator: bypassed SafetyPolicy or delete-time revalidation; symlink following 
 ### Workflow State Tracking
 
 The orchestrator maintains this state throughout execution: the block lives in `_memory/work/goals/[goal]/progress.md`, written from the feature skill's `templates/progress.md` (which adds Next step, Git, Tasks, In flight, Waiting on user, Deviations and exclusions, and replaces the Phase 4 table below with its `## Tasks` table), never in this file; resume per the feature skill's `reference/resume.md`.
+
+On Codex-only installs, which ship no kit skills tree, write `progress.md` with the fields this section lists, and resume from `progress.md`, `goal.md` and the orchestration log after checking the branch and HEAD against `progress.md`.
 
 ```markdown
 ## Orchestration Progress: [Goal Name]

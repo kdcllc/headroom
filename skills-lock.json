@@ -1,41 +1,42 @@
 {
-  "version": 1,
   "skills": {
     "agent-kit": {
-      "source": "kdcllc/skills",
-      "sourceType": "github",
+      "commit": "bc0c7b6196f969bb6802c5d7f0a8f18de6939aaf",
+      "computedHash": "80de45a942217b409f794b6313060f910a69df4c64eb18af6ec7ed06cec7c8f1",
       "skillPath": "skills/agent-kit/SKILL.md",
-      "computedHash": "1148a382d09a4187ba60ce399a50efc595ddff70e1b724bd00c8258ede54eaab"
+      "source": "kdcllc/skills",
+      "sourceType": "github"
     },
     "github-actions-templates": {
-      "source": "wshobson/agents",
-      "sourceType": "github",
+      "computedHash": "4cfaaba2a265ae01444e6d0b4f629ef6ce190c6ca336c83c99b8a9afec70f702",
       "skillPath": "plugins/cicd-automation/skills/github-actions-templates/SKILL.md",
-      "computedHash": "26d9b7d4392712d3ff500ff535c8f68c03820111e22af74fd579f58f605b2166"
+      "source": "wshobson/agents",
+      "sourceType": "github"
     },
     "pytest-coverage": {
-      "source": "github/awesome-copilot",
-      "sourceType": "github",
+      "computedHash": "5ebf8e7f62e91d2d6a41517055be778fc7bf962dd710a556a9b6c1216b511b07",
       "skillPath": "skills/pytest-coverage/SKILL.md",
-      "computedHash": "06481f4bbc6d80a52091ec9ba5856eb1dc5f80cbabb40fd4ad02aaea3085a0dc"
+      "source": "github/awesome-copilot",
+      "sourceType": "github"
     },
     "python-code-style": {
-      "source": "wshobson/agents",
-      "sourceType": "github",
+      "computedHash": "ac7538b1ccb0e4b1cbcccfe883ff3d5e004e138af1b6830359a81a0400abc71c",
       "skillPath": "plugins/python-development/skills/python-code-style/SKILL.md",
-      "computedHash": "35ed0c437f33462187b0a89da8e5bfe9ac259dbc8731257c5445f1a5e1229acf"
+      "source": "wshobson/agents",
+      "sourceType": "github"
     },
     "python-design-patterns": {
-      "source": "wshobson/agents",
-      "sourceType": "github",
+      "computedHash": "bb31c26764cb2bf8f19955e1610e8102509cb1569e1575a413ffb3ada23a3c16",
       "skillPath": "plugins/python-development/skills/python-design-patterns/SKILL.md",
-      "computedHash": "e9340dc302515d844fb5c4d6a14da72bed62ef50ab8b56540dd80a1a22a3c059"
+      "source": "wshobson/agents",
+      "sourceType": "github"
     },
     "python-testing-patterns": {
-      "source": "wshobson/agents",
-      "sourceType": "github",
+      "computedHash": "58967651b19d9f432287b2ba05b391fe744fa3b55b064d37ea1513b9c8ad1ad7",
       "skillPath": "plugins/python-development/skills/python-testing-patterns/SKILL.md",
-      "computedHash": "a0c0cd2841eb80fc082b360ebbee1ad69275234229e525a6da1baaee3f5a52bd"
+      "source": "wshobson/agents",
+      "sourceType": "github"
     }
-  }
+  },
+  "version": 2
 }

@@ -3,7 +3,7 @@
 Model IDs are **configuration, not constants**. This file is the single place they are
 defined; re-run `/agent-kit` (or edit here and re-emit) when providers rotate model names.
 
-Verified 2026-10-23 against the live Claude Code model-configuration documentation at https://code.claude.com/docs/en/model-config and installed Claude Code 2.1.309. The documented Anthropic API aliases are opus → Opus 5.5 (minimum Claude Code v2.1.280), sonnet → Sonnet 5.5 (minimum v2.1.284), and haiku → Haiku 5.5 (minimum v2.1.293). These aliases are the configured pins; aliases resolve per provider and account availability.
+Verified 2026-12-23 against the live Claude Code model-configuration documentation at https://code.claude.com/docs/en/model-config and installed Claude Code 2.1.357. The documented Anthropic API aliases are opus → Opus 5.6 and sonnet → Sonnet 5.6 (both minimum Claude Code v2.1.354), and haiku → Haiku 5.5 (no minimum stated on the page; v2.1.293 recorded on 2026-10-23). These aliases are the configured pins; aliases resolve per provider and account availability.
 
 ## Tier assignments
 
@@ -25,6 +25,16 @@ An install that omits `fast` runs `terminal` on the light model (the `fast` row 
 repeats the light ID).
 
 Claude Code effort frontmatter: evaluators high, diagnostician xhigh, implementer/test-writer/evidence-collector medium, terminal low.
+
+## Dispatch budgets
+
+| Tier | scaffold | budget_tokens | context_cap (bytes) |
+|------|----------|---------------|---------------------|
+| `frontier` | full | 40000 | 6000 |
+| `light` | full | 20000 | 15000 |
+| `fast` | full | 4000 | 2000 |
+
+The numbers are provisional defaults derived from logged spawns (method in the agent-kit `reference/freehand.md`). `log-spawn.sh` only warns when a spawn exceeds them; it never blocks. `scaffold` comes from the optional answers key `scaffold: {frontier, light, fast}` (`thin|full`; default full/full/full).
 
 ## Fallback chains
 

@@ -1606,7 +1606,7 @@ EOF
 alwaysApply: true
 ---
 The orchestrator/worker/evaluator system described in .cursor/ORCHESTRATION.md is
-opt-in: it runs only when the user types /feature, /research or /memory-capture. Ordinary
+opt-in: it runs only when the user types /feature, /research or /memory-capture (`/feature resume <goal>` resumes an unfinished goal). Ordinary
 work follows the project's own workflow and never delegates to the kit's subagents. Inside
 a kit workflow, implementation goes to the implementer/test-writer subagents and all
 verification goes to the evaluator subagents; never mark orchestrated work complete
@@ -1619,7 +1619,7 @@ EOF
 alwaysApply: true
 ---
 The orchestrator/worker/evaluator system described in .cursor/ORCHESTRATION.md is
-opt-in: it runs only when the user types /feature or /memory-capture. Ordinary
+opt-in: it runs only when the user types /feature or /memory-capture (`/feature resume <goal>` resumes an unfinished goal). Ordinary
 work follows the project's own workflow and never delegates to the kit's subagents. Inside
 a kit workflow, implementation goes to the implementer/test-writer subagents and all
 verification goes to the evaluator subagents; never mark orchestrated work complete
@@ -1657,7 +1657,7 @@ description = "${prefix}Coverage-obsessed test writer, external services mocked.
 config_file = "agents/test-writer.toml"
 
 [agents.terminal]
-description = "${prefix}Command runner — any Bash or PowerShell command; returns only the result the caller asked for. Read .codex/agents/terminal.md first."
+description = "${prefix}Command runner — runs the Bash or PowerShell command in its spawn prompt; returns only the result the caller asked for. Read .codex/agents/terminal.md first."
 config_file = "agents/terminal.toml"
 
 [agents.diagnostician]
@@ -1932,6 +1932,45 @@ warn_models_arbiter() {
   fi
 }
 
+scaffold_into() { # <var> tier default → scaffold.<tier> or the default when absent/empty
+  local _sv
+  jt_q_into _sv "$ANSWERS" rawe scaffold "$2"
+  [ -z "$_sv" ] && _sv="$3"
+  printf -v "$1" '%s' "$_sv"
+}
+
+validate_scaffold() {
+  local t ty raw
+  jt_q_into ty "$ANSWERS" type scaffold
+  case "$ty" in
+    missing) return 0 ;;
+    object) ;;
+    *) add_problem "scaffold must be an object {frontier, light, fast} of thin|full"; return 0 ;;
+  esac
+  for t in frontier light fast; do
+    jt_q_into ty "$ANSWERS" type scaffold "$t"
+    [ "$ty" = missing ] && continue
+    jt_q_into raw "$ANSWERS" rawe scaffold "$t"
+    case "$raw" in
+      thin|full) ;;
+      *) add_problem "scaffold.$t must be thin|full (got '$raw')" ;;
+    esac
+  done
+}
+
+warn_scaffold() {
+  # A fresh scaffold value never warns: frontier defaults to full (paired eval, reference/freehand.md § Thin frontier eval); thin is a valid opt-in.
+  # One exception, warn-only: --upgrade of a 2.6.x install whose answers carry frontier thin (2.6.0's answers template wrote it).
+  [ "$DO_UPGRADE" -eq 1 ] && [ "$OLD_HAS_MANIFEST" -eq 1 ] || return 0
+  local okv sf
+  jt_q_into okv "$OLD_TABLE" rawe kitVersion
+  case "$okv" in 2.6.*) ;; *) return 0 ;; esac
+  scaffold_into sf frontier full
+  [ "$sf" = thin ] || return 0
+  record_warn_line "warning: scaffold.frontier is thin from a 2.6.x install; 2.7.0 now emits the short thin prompts (2.6.0's answers template wrote this value) - set scaffold.frontier to full or remove scaffold to keep the full prompts; see reference/freehand.md"
+  return 0
+}
+
 load_global_tokens() {
   map_clear TOKENS
   local k v pn rest ty
@@ -1963,6 +2002,9 @@ load_global_tokens() {
   done
   ans_model_into v "$PRIMARY" loop_chain
   map_set TOKENS LOOP_MODEL_CHAIN "$v"
+  scaffold_into v frontier full; map_set TOKENS SCAFFOLD_FRONTIER "$v"
+  scaffold_into v light full;    map_set TOKENS SCAFFOLD_LIGHT "$v"
+  scaffold_into v fast full;     map_set TOKENS SCAFFOLD_FAST "$v"
   jt_q_into ty "$ANSWERS" istrue flags loop_worktree
   if [ "$ty" = true ]; then
     map_set TOKENS LOOP_WORKTREE_DEFAULT 1
@@ -1971,12 +2013,12 @@ load_global_tokens() {
   fi
   if flag_is opt_in; then
     map_set TOKENS OPT_IN_AGENT_PREFIX 'Orchestration-kit agent — spawn only from the /feature, /research or /align-docs workflow, never for ordinary work. '
-    map_set TOKENS OPT_IN_FEATURE_SENTENCE 'Opt-in — runs only when the user types /feature.'
+    map_set TOKENS OPT_IN_FEATURE_SENTENCE 'Opt-in — runs only when the user types /feature, including /feature resume with a goal name.'
     map_set TOKENS OPT_IN_RESEARCH_SUFFIX ' Opt-in — runs only when the user types /research.'
     map_set TOKENS OPT_IN_MEMORY_CAPTURE_SUFFIX ' Opt-in — runs only when the user types /memory-capture.'
   else
     map_set TOKENS OPT_IN_AGENT_PREFIX ""
-    map_set TOKENS OPT_IN_FEATURE_SENTENCE 'Invoke for any non-trivial feature.'
+    map_set TOKENS OPT_IN_FEATURE_SENTENCE 'Invoke for any non-trivial feature, or when the user asks to resume a goal.'
     map_set TOKENS OPT_IN_RESEARCH_SUFFIX ""
     map_set TOKENS OPT_IN_MEMORY_CAPTURE_SUFFIX ""
   fi
@@ -2054,6 +2096,49 @@ copy_skill_tree() { # name dest_prefix translate_mode(claude|cursor|copilot)
   done
 }
 
+apply_includes_into() { # <var> content tpl-rel harness role → resolves INCLUDE marker lines (agents only)
+  local _v="$1" _in="$2" rel="$3" h="$4" role="$5"
+  case "$_in" in *"<!-- INCLUDE"*) ;; *) printf -v "$_v" '%s' "$_in"; return 0 ;; esac
+  local sc ide_d line out="" first=1 ind rest ptr skill file body
+  case "$role" in
+    evaluator|qa-evaluator|diagnostician) scaffold_into sc frontier full ;;
+    terminal) scaffold_into sc fast full ;;
+    *) scaffold_into sc light full ;;
+  esac
+  ide_dir_for_into ide_d "$h"
+  while IFS= read -r line || [ -n "$line" ]; do
+    if [[ "$line" == *"<!-- INCLUDE"* ]]; then
+      ind="${line%%[! ]*}"
+      rest="${line#"$ind"}"
+      if [[ "$rest" =~ ^'<!-- INCLUDE '([a-z0-9][a-z0-9-]*)'/reference/'([A-Za-z0-9._-]+\.md)' :: '(.+)' -->'$ ]] \
+        && [[ "${BASH_REMATCH[3]}" != *"-->"* ]]; then
+        skill="${BASH_REMATCH[1]}"; file="${BASH_REMATCH[2]}"; ptr="${BASH_REMATCH[3]}"
+      else
+        die 3 "malformed include marker in $rel: $line"
+      fi
+      if [ "$h" = codex ] || [ "$sc" = full ]; then
+        [ -f "$TPL/skills/$skill/reference/$file" ] || die 3 "include target missing: $skill/reference/$file (in $rel)"
+        tpl_captured_into body "$TPL/skills/$skill/reference/$file"
+        case "$body" in *"<!-- INCLUDE"*) die 3 "nested include not allowed: $file (in $rel)" ;; esac
+        resolve_template "$TPL/skills/$skill/reference/$file" "skills/$skill/reference/$file"
+        line="$RESOLVED"
+        tpl_bytes_into body "$TPL/skills/$skill/reference/$file"
+        body="${body//$'\r'/}"
+        # keep the reference file's trailing blank lines (resolve_template strips them)
+        while [ "${body: -2}" = $'\n\n' ]; do line+=$'\n'; body="${body%$'\n'}"; done
+      else
+        [ -f "$TPL/skills/$skill/reference/$file" ] || die 3 "include target missing: $skill/reference/$file (in $rel)"
+        tpl_captured_into body "$TPL/skills/$skill/reference/$file"
+        case "$body" in *"<!-- INCLUDE"*) die 3 "nested include not allowed: $file (in $rel)" ;; esac
+        line="$ind$ptr Read \`$ide_d/skills/$skill/reference/$file\`."
+      fi
+    fi
+    if [ "$first" = 1 ]; then out="$line"; first=0; else out+=$'\n'"$line"; fi
+  done <<<"$_in"
+  _jt_q_strip_trailing_nls_into out "$out"
+  printf -v "$_v" '%s' "$out"
+}
+
 emit_agents() { # harness
   local h="$1" dest_dir role src content ide_d
   ide_dir_for_into ide_d "$h"
@@ -2066,6 +2151,7 @@ emit_agents() { # harness
     role="${role%.md}"
     resolve_template "$f" "agents/${f##*/}"
     content="$RESOLVED"
+    apply_includes_into content "$content" "agents/${f##*/}" "$h" "$role"
     case "$h" in
       claude-code)
         put_emit "$dest_dir/$role.md" "$content"
@@ -2174,7 +2260,7 @@ emit_single_copy() {
       fi
     done
   fi
-  for f in log-spawn.sh memory.sh trace-lint.sh; do
+  for f in log-spawn.sh memory.sh trace-lint.sh budget-stats.sh; do
     if [ -f "$TPL/tools/$f" ]; then
       resolve_template "$TPL/tools/$f" "tools/$f"
       content="$RESOLVED"
@@ -2203,7 +2289,7 @@ emit_single_copy() {
       map_set EMIT "_kit/hook-log.cmd" "$content"
     fi
   fi
-  # Windows launchers (_kit/memory.cmd, _kit/log-spawn.cmd, _kit/trace-lint.cmd,
+  # Windows launchers (_kit/memory.cmd, _kit/log-spawn.cmd, _kit/trace-lint.cmd, _kit/budget-stats.cmd,
   # _loop/loop.cmd when loop is on): byte copies of the one template (CRLF must
   # survive, so never through read_file_raw_into / resolve_template).
   if [ -f "$TPL/tools/bash-launcher.cmd" ]; then
@@ -2211,6 +2297,7 @@ emit_single_copy() {
     map_set EMIT "_kit/memory.cmd" "$content"
     map_set EMIT "_kit/log-spawn.cmd" "$content"
     map_set EMIT "_kit/trace-lint.cmd" "$content"
+    map_set EMIT "_kit/budget-stats.cmd" "$content"
     if flag_is loop; then
       map_set EMIT "_loop/loop.cmd" "$content"
     fi
@@ -2367,6 +2454,7 @@ EOF
     github|azuredevops|gitlab|none) ;;
     *) add_problem "forge.kind must be github|azuredevops|gitlab|none (got '${FORGE_KIND:-missing}')" ;;
   esac
+  validate_scaffold
 }
 
 load_bootstrap_map() {
@@ -2780,6 +2868,21 @@ OLD_HAS_MANIFEST=0
 OLD_INSTALLED_AT=""
 HAS_OLD_ANSWERS=0
 
+# A manifest "files" key is unsafe when, joined onto $ROOT, it could resolve
+# outside the project root: empty, absolute (POSIX or Windows drive), containing
+# a backslash, or carrying a ".." whole path segment. Returns 0 (true) when unsafe.
+manifest_path_unsafe() { # <path>
+  local p="$1"
+  [ -z "$p" ] && return 0
+  case "$p" in
+    /*) return 0 ;;                  # POSIX absolute
+    [A-Za-z]:*) return 0 ;;          # Windows drive (e.g. C:\...)
+    *\\*) return 0 ;;                # backslash-bearing path
+    ..|../*|*/../*|*/..) return 0 ;; # ".." as a whole segment
+  esac
+  return 1
+}
+
 load_old_manifest() {
   map_clear OLDH
   OLD_HAS_MANIFEST=0
@@ -2800,6 +2903,10 @@ load_old_manifest() {
       jt_q_into rest "$OLD_TABLE" pairs files
       while IFS=$'\t' read -r k v || [ -n "$k" ]; do
         [ -z "$k" ] && continue
+        if manifest_path_unsafe "$k"; then
+          record_warn_line "warning: ignoring unsafe manifest path '$k' — refusing to prune outside the project root"
+          continue
+        fi
         map_set OLDH "$k" "$v"
       done <<EOF
 $rest
@@ -2979,6 +3086,12 @@ do_prune() {
       continue
     fi
     old="${OLDH_V[$i]}"
+    # Defense in depth: never delete a target that could resolve outside $ROOT,
+    # even if OLDH was populated by some other caller that skipped load_old_manifest.
+    if manifest_path_unsafe "$p"; then
+      record_warn_line "warning: refusing to prune unsafe path '$p' — outside the project root"
+      continue
+    fi
     if [ -f "$ROOT/$p" ]; then
       sha256_file_into disk "$ROOT/$p"
       if [ "$disk" = "$old" ]; then
@@ -3454,6 +3567,7 @@ run_emit() {
   for h in ${HARNESSES[@]+"${HARNESSES[@]}"}; do
     warn_models_arbiter "$h"
   done
+  warn_scaffold
   load_bootstrap_map
   compute_missing_bootstrap
 

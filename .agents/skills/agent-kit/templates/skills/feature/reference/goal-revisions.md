@@ -7,6 +7,8 @@ After **NEEDS REVISION**, revise flagged items and re-evaluate (max 3 attempts).
 **Attempts 1→2:** Resume the same `evaluator` with a delta that quotes **verbatim** every
 passage newly written or changed in the revision (label each *newly written — review
 adversarially*), not only a list of fixes. The evaluator reviews those quoted passages first.
+The delta and the attempt-3 fresh package both carry `## Budget` and `## Context contract`
+(see the `dispatch-budget` skill).
 
 **Attempt 3:** Fresh `evaluator` spawn pinned to `{{MODEL_FRONTIER_ALT_FAMILY}}`, full goal
 evaluation (not a delta). Attach as a review-first appendix the attempt-2 quoted passages plus every passage newly written or changed since attempt 2, quoted verbatim.

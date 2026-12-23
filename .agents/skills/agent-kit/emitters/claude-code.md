@@ -39,6 +39,7 @@ Loop-enabled installs emit `_loop/loop.sh`, `_loop/breaker.sh`, `_loop/PROMPT.md
 `_loop/loop.cmd` Windows launcher. `_memory/loop/backlog.md` (create if missing; never overwrite).
 Always emits `_kit/log-spawn.sh` and `_kit/log-spawn.cmd` (single-copy; Git for Windows on Windows).
 Always emits `_kit/trace-lint.sh` and `_kit/trace-lint.cmd` (single-copy; Git for Windows on Windows).
+Always emits `_kit/budget-stats.sh` and `_kit/budget-stats.cmd` (single-copy dispatch-budget statistics; Git for Windows on Windows).
 Always emits `_kit/memory.sh`, `_kit/memory.cmd`, and `_memory/README.md` (single-copy), appends `_memory/work/`, `_memory/.index/`, and `_memory/raw/` to `.gitignore`, and appends `_memory/** text eol=lf` and `*.cmd -text` to `.gitattributes`; loop emits also add `*.sh text eol=lf`, union-merge `_memory/loop/LEARNINGS.md` and `_memory/loop/ESCALATIONS.md` and gitignore `_memory/loop/breaker-state.json`, `_memory/loop/ledger.jsonl`, and `_memory/loop/attempts/`; `_memory/records/` and `_memory/quarantine/` stay tracked.
 Post-hoc transcript capture scans `~/.claude/projects/<slug>/*.jsonl` under `$HOME` (see
 `_memory/README.md`); distillation uses the emitted `memory-capture` skill.
@@ -70,4 +71,5 @@ see `bin/README.md`); a file that has the telemetry hooks but no `StopFailure` e
 warning with the entry to add
 (`warning: .claude/settings.json has the hook-telemetry hooks but no StopFailure hook — left untouched; add to its "hooks" object: "StopFailure":[…]`).
 Each stop appends one metadata line to
-`_memory/work/hooks/events.jsonl` (gitignored); on a Cursor caller the hook skips.
+`_memory/work/hooks/events.jsonl` (gitignored), carrying five token-usage fields read from the
+event's transcript (the path is never logged; `null` without `jq`); on a Cursor caller the hook skips.
