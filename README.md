@@ -93,14 +93,15 @@ The app uses only the standard library plus GI; running processes are found by r
 1. **Scan** (F5). Scanning runs on worker threads, and rows appear per app as each app finishes.
 2. Browse the sidebar categories. Each app row has a three-state checkbox; each option row shows its size, rating badge, a lock icon if it needs root, and an ⓘ popover with the exact paths or commands and the reason for the rating.
 3. After a scan, only **Safe** items whose app is not running are pre-selected. **Caution** items are never pre-selected. **Advanced** items are hidden unless *Preferences → Show advanced items* is on.
-4. **Preview…** lists every path, its size, type and date, plus the exact argv of any command. You can search it, untick rows (remembered for next time) and export it with *Export list…*.
+4. **Preview…** lists every path, its size, type and date, plus the exact argv of any command. You can search it, untick rows (remembered for next time; unticked rows stay listed and can be re-ticked) and export it with *Export list…*.
 5. **Clean…** opens a confirmation that scales with risk:
    - **Caution** items add a required checkbox.
    - **Advanced** items also require typing `DELETE`.
    - Some options (Backups, Docker volumes) add their own checkbox.
+   - Permanently deleting user files says how many files will be permanently deleted and cannot be recovered, and needs its own “I understand” checkbox; caches say they cannot be restored. A mixed plan shows both.
    - Cancel is the default button.
 6. If an affected app is running, you choose *Retry* or *Skip these items*. The app never kills processes.
-7. The progress page has a Cancel button that stops after the current item. The result page shows both the sum of item sizes and the change in free space, plus ✓/⚠/✗ per item and **View log**. Trashed files get an **Undo** toast.
+7. The progress page has a Cancel button that stops after the current item. The result page shows both the sum of item sizes and the change in free space, plus ✓/⚠/✗ per item and **View log**. Trashed files get an **Undo** toast after you press **Done**; the result title reads “Moved … to the Trash”, and “Permanent deletions cannot be undone” appears only when something was permanently deleted.
 8. **Scan system items (requires password)** on the Overview measures root-only locations. The app never asks for a password at startup.
 
 ## Ratings
@@ -190,8 +191,8 @@ Threading: workers never touch GTK. Results go to the main loop with `GLib.idle_
 
 ```sh
 make venv        # uv venv on /usr/bin/python3 with --system-site-packages (sees apt's gi) + pytest, ruff
-make test        # 132 unit tests (no GTK needed)
-make test-ui     # GUI smoke tests under xvfb (GDK_BACKEND=x11)
+make test        # 386 unit tests (no GTK needed)
+make test-ui     # 49 GUI tests under xvfb (GDK_BACKEND=x11)
 make lint        # ruff + desktop-file-validate + appstreamcli
 make docs        # regenerate docs/CLEANERS.md
 make screenshots # regenerate site/screenshots from a fictional demo machine (needs xvfb, imagemagick)
@@ -246,7 +247,7 @@ Headroom has to read and delete other apps' data across `$HOME`, call host tools
 ## What was verified (and what wasn't)
 
 **Verified by running, on this Ubuntu 22.04.5 machine:**
-- 132 unit tests and 5 GUI smoke tests (Xvfb, X11) pass. ruff is clean, `desktop-file-validate` reports only a hint about the spec's `Categories` line, and `appstreamcli validate` passes.
+- 386 unit tests and 49 GUI tests (Xvfb, X11) pass. ruff is clean, `desktop-file-validate` reports only a hint about the spec's `Categories` line, and `appstreamcli validate` passes.
 - A read-only scan of a real developer home took about 30 s and found, for example, 22 GB of uv cache, 20 GB of pip cache, 16 GB of Docker build cache, a 26 GB old VS Code Insiders snap revision, and a 22.7 GB Cursor `globalStorage` (report-only).
 - A full UI flow in a throwaway `$HOME`:
   - Dry run changed nothing.
