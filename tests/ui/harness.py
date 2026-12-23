@@ -55,7 +55,7 @@ def seed_home(home):
 
 
 def make_app(config):
-    from headroom.app import HeadroomApplication
+    from headroom.interfaces.app import HeadroomApplication
     app = HeadroomApplication(config)
     app.set_flags(Gio.ApplicationFlags.NON_UNIQUE)
     app.register(None)

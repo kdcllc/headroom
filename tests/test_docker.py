@@ -1,9 +1,9 @@
 """Docker cleaning: user-vs-helper routing and the exact prune argv on both paths (G-15)."""
 import pytest
 
-from headroom.core import commands
-from headroom.core.registry import default_data_dir, load_registry
-from headroom.core.scanner import ScanContext, scan_option
+from headroom.infrastructure import commands
+from headroom.infrastructure.registry import default_data_dir, load_registry
+from headroom.infrastructure.scanner import ScanContext, scan_option
 
 # option id -> (user argv tail, root-action dict)
 CASES = {

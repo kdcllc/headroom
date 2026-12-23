@@ -1,0 +1,39 @@
+# Architecture fitness (ADR 0001, design/adr/0001-architecture.md), run by the software-design gate.
+# Four layers: domain imports no other layer; application imports only domain; infrastructure and
+# interfaces sit above application and may import it, domain and each other. headroom.i18n and the
+# package root (__init__, __main__) are a shared kernel outside the layers.
+#
+# Ratchet: existing violations go under ignore_imports; unmatched_ignore_imports_alerting = error makes
+# a fixed import that is still listed fail the run, so the list can only shrink.
+[importlinter]
+root_package = headroom
+include_external_packages = True
+
+[importlinter:contract:layers]
+name = Layered architecture (infrastructure | interfaces -> application -> domain)
+type = layers
+layers =
+    headroom.infrastructure : headroom.interfaces
+    headroom.application
+    headroom.domain
+unmatched_ignore_imports_alerting = error
+
+[importlinter:contract:no-gtk-in-core]
+name = No GTK / GI in domain or application
+type = forbidden
+source_modules =
+    headroom.domain
+    headroom.application
+forbidden_modules =
+    gi
+unmatched_ignore_imports_alerting = error
+
+[importlinter:contract:no-subprocess-in-core]
+name = No subprocess in domain or application
+type = forbidden
+source_modules =
+    headroom.domain
+    headroom.application
+forbidden_modules =
+    subprocess
+unmatched_ignore_imports_alerting = error

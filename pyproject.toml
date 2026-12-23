@@ -10,7 +10,7 @@ authors = [{ name = "kdcllc", email = "info@kingdavidconsulting.com" }]
 dependencies = []  # stdlib + PyGObject from apt (python3-gi) only
 
 [dependency-groups]
-dev = ["pytest>=7", "ruff>=0.4"]
+dev = ["pytest>=7", "ruff>=0.4", "pyright>=1.1.400", "import-linter>=2.1", "vulture>=2.10"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -20,8 +20,37 @@ line-length = 120
 target-version = "py310"
 
 [tool.ruff.lint]
-select = ["E", "F", "W", "I", "B", "UP"]
-ignore = ["E501", "B008"]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "N"]
+# SIM105/SIM108: explicit try/except and if/else are kept on the delete paths and in the root helper.
+# N818: exception names (Cancelled, AuthCancelled) predate the rule; renaming them buys nothing.
+ignore = ["E501", "B008", "SIM105", "SIM108", "N818"]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/*" = ["B017"]
+"tests/*" = ["B017", "SIM115"]
+
+# Types (ADR 0001): basic for the whole package, strict for the pure inner layers.
+[tool.pyright]
+include = ["headroom"]
+pythonVersion = "3.10"
+venvPath = "."
+venv = ".venv"
+extraPaths = ["/usr/lib/python3/dist-packages"]  # apt's PyGObject (python3-gi)
+typeCheckingMode = "basic"
+strict = ["headroom/domain", "headroom/application"]
+
+[tool.vulture]
+min_confidence = 80
+paths = ["headroom", "helper/headroom-helper"]
+exclude = ["tests/"]  # pytest fixture arguments read as unused variables
+
+# gi.repository is generated at runtime: its names are invisible to pyright, so the GTK layer
+# (and the one lazy Gio import in the trash adapter) skip the attribute-access rule only.
+[[tool.pyright.executionEnvironments]]
+root = "headroom/interfaces"
+extraPaths = ["/usr/lib/python3/dist-packages"]
+reportAttributeAccessIssue = "none"
+
+[[tool.pyright.executionEnvironments]]
+root = "headroom/infrastructure/trash.py"
+extraPaths = ["/usr/lib/python3/dist-packages"]
+reportAttributeAccessIssue = "none"

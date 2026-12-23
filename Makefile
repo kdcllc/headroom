@@ -6,7 +6,7 @@ PREFIX    ?= $(HOME)/.local
 LIBEXEC   := /usr/libexec/headroom
 POLKIT    := /usr/share/polkit-1/actions
 
-.PHONY: run test test-ui lint venv deb deb-simple install-user uninstall-user install-helper \
+.PHONY: run test test-ui lint design venv deb deb-simple install-user uninstall-user install-helper \
         uninstall-helper docs pot screenshots clean
 
 run:
@@ -15,13 +15,17 @@ run:
 # Dev env with uv: system Python 3.10 + apt's gi visible, pytest/ruff from PyPI.
 venv:
 	uv venv --python $(PY) --system-site-packages $(VENV)
-	uv pip install --python $(VENV)/bin/python pytest ruff
+	uv pip install --python $(VENV)/bin/python pytest ruff pyright import-linter vulture
 
 test:
 	$(VENV)/bin/python -m pytest tests --ignore=tests/ui -q
 
 test-ui:
 	xvfb-run -a -s "-screen 0 1280x900x24" env GDK_BACKEND=x11 $(VENV)/bin/python -m pytest tests/ui -q
+
+# Design gate (ADR 0001): ruff, pyright, import-linter layer contracts, layout, dead code.
+design:
+	PATH=$(CURDIR)/$(VENV)/bin:$$PATH .claude/skills/software-design/scripts/gate --scope full --harness git --stack python
 
 lint:
 	$(VENV)/bin/ruff check headroom tests scripts helper/headroom-helper

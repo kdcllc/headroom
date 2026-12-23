@@ -294,11 +294,12 @@ def child(args) -> int:
     gi.require_version("GdkX11", "4.0")
     from gi.repository import GdkX11, Gtk
 
-    from headroom.core import commands, paths, privileged, procs, registry, scanner
-    from headroom.core.config import Config
-    from headroom.core.models import ScanResult
+    from headroom.domain import paths
+    from headroom.domain.models import ScanResult
     from headroom.i18n import _
-    from headroom.ui import largefiles_view, window
+    from headroom.infrastructure import commands, disk, privileged, procs, registry, scanner
+    from headroom.infrastructure.config import Config
+    from headroom.interfaces.gtk import largefiles_view, window
     from tests.ui.harness import iterate_until, make_app, pump
 
     import_bin = shutil.which("import")
@@ -313,7 +314,7 @@ def child(args) -> int:
     # ---- fictional machine: patch every use site
     gb = 1_000_000_000
     fake_disks = {"/": (46 * gb, 120 * gb), os.path.realpath(home): (212 * gb, 500 * gb)}
-    paths.disk_usage = lambda p: fake_disks.get(p, (46 * gb, 120 * gb))
+    disk.disk_usage = lambda p: fake_disks.get(p, (46 * gb, 120 * gb))
     system_roots = list(paths.SYSTEM_USER_ROOTS)
     real_load = registry.load_registry
 

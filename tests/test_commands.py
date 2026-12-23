@@ -2,7 +2,7 @@
 
 import pytest
 
-from headroom.core import commands
+from headroom.infrastructure import commands
 
 
 def _fake_run(result, calls):

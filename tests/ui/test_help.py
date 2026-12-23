@@ -15,7 +15,7 @@ except ValueError:
 
 from gi.repository import Gtk  # noqa: E402
 
-from headroom.core import help as helpdata  # noqa: E402
+from headroom.domain import help as helpdata  # noqa: E402
 from tests.ui.harness import pump  # noqa: E402
 
 
@@ -76,7 +76,7 @@ def test_closing_help_releases_the_window(help_win):
 
 
 def test_shortcuts_window_and_accelerators(app):
-    from headroom.ui.help_window import shortcuts_window
+    from headroom.interfaces.gtk.help_window import shortcuts_window
     sw = shortcuts_window(app.window)
     assert isinstance(sw, Gtk.ShortcutsWindow)
     sw.present()

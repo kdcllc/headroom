@@ -19,7 +19,7 @@ def main() -> int:
     for v in ("XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME",
               "HF_HOME", "HF_HUB_CACHE", "GOPATH", "GOCACHE", "GOMODCACHE"):
         os.environ.pop(v, None)
-    from headroom.core import registry
+    from headroom.infrastructure import registry
 
     reg = registry.load_registry(registry.default_data_dir(), custom_dir="", discover=False, strict=True)
 
@@ -43,7 +43,7 @@ def main() -> int:
             for o in c.options:
                 what = []
                 if o.command:
-                    from headroom.core.commands import COMMANDS
+                    from headroom.domain.command_specs import COMMANDS
                     spec = COMMANDS[o.command]
                     what.append("`" + " ".join((spec.tools[0], *spec.args)) + "`" +
                                 ("" if o.command_only else " (else delete)"))
@@ -61,7 +61,7 @@ def main() -> int:
                            f"{'yes' if o.root or o.root_action else ''} | {method} | {'<br>'.join(what)} |")
         out.append("")
     out += ["## Never touched", "",
-            "The deny-list in `headroom/core/paths.py` always wins: `/`, `$HOME`, `~/.ssh`, `~/.gnupg`, "
+            "The deny-list in `headroom/domain/paths.py` always wins: `/`, `$HOME`, `~/.ssh`, `~/.gnupg`, "
             "`~/.local/share/keyrings`, `~/.mozilla`, `~/snap/firefox/common/.mozilla`, "
             "`~/.config/*/User/{settings.json,keybindings.json,snippets,profiles,globalStorage}` "
             "(except `state.vscdb.backup`), `~/.vscode-shared`, `~/.password-store`, `~/Documents`, "

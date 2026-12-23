@@ -4,7 +4,7 @@ import sys
 
 
 def main() -> int:
-    from .core.deleter import assert_rmtree_safe
+    from .infrastructure.deleter import assert_rmtree_safe
     assert_rmtree_safe()
     try:
         import gi
@@ -15,7 +15,7 @@ def main() -> int:
               "  sudo apt install python3-gi gir1.2-gtk-4.0 gir1.2-adw-1\n"
               f"({exc})", file=sys.stderr)
         return 1
-    from .app import HeadroomApplication
+    from .interfaces.app import HeadroomApplication
     return HeadroomApplication().run(sys.argv)
 
 

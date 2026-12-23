@@ -5,7 +5,7 @@ import xml.etree.ElementTree as ET
 
 import pytest
 
-from headroom.core import privileged
+from headroom.infrastructure import privileged
 
 POLICY = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                       "data", "io.github.kdcllc.Headroom.policy")
@@ -120,8 +120,8 @@ def test_polkit_policy_values():
 
 
 def test_root_sizes_from_scan_reach_scan_results(home, policy, monkeypatch):
-    from headroom.core.registry import default_data_dir, load_registry
-    from headroom.core.scanner import ScanContext, scan_option
+    from headroom.infrastructure.registry import default_data_dir, load_registry
+    from headroom.infrastructure.scanner import ScanContext, scan_option
     _fake_helper(monkeypatch, [{"id": "journal.vacuum", "size_bytes": 123456}])
     reg = load_registry(default_data_dir(), custom_dir="", discover=False, strict=True)
     opt = reg.option("journal.vacuum")
@@ -132,8 +132,8 @@ def test_root_sizes_from_scan_reach_scan_results(home, policy, monkeypatch):
 
 
 def test_helper_missing_message_is_shown_instead_of_root_actions(home, policy):
-    from headroom.core.registry import default_data_dir, load_registry
-    from headroom.core.scanner import HELPER_MISSING, ScanContext, scan_option
+    from headroom.infrastructure.registry import default_data_dir, load_registry
+    from headroom.infrastructure.scanner import HELPER_MISSING, ScanContext, scan_option
     reg = load_registry(default_data_dir(), custom_dir="", discover=False, strict=True)
     (r,) = scan_option(reg.option("journal.vacuum"), reg.cleaner("system"),
                        ScanContext(policy=policy, helper_available=False))

@@ -6,13 +6,13 @@
 # Edit freely. Paths are repo-relative with `/`; layer is domain|application|infrastructure|interfaces.
 # Reference: references/contract.md sections 10 and 11.
 
-layer python domain headroom/domain  # suggested
-layer python application headroom/application  # suggested
-layer python infrastructure headroom/infrastructure  # suggested
-layer python interfaces headroom/interfaces  # suggested
+layer python domain headroom/domain  # detected
+layer python application headroom/application  # detected
+layer python infrastructure headroom/infrastructure  # detected
+layer python interfaces headroom/interfaces  # detected
 source python py  # suggested
 naming python file snake_case  # detected
-naming python dir snake_case  # suggested
+naming python dir snake_case  # detected
 tests python tests/  # detected
 
 exclude **/node_modules/  # suggested

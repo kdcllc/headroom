@@ -23,7 +23,7 @@ def _dialogs():
 
 
 def test_version_check():
-    from headroom.app import MIN_ADW, MIN_GTK, toolkit_versions
+    from headroom.interfaces.app import MIN_ADW, MIN_GTK, toolkit_versions
     gtk_v, adw_v = toolkit_versions()
     assert gtk_v >= MIN_GTK and adw_v >= MIN_ADW
 
@@ -79,7 +79,7 @@ def test_preview_and_cancel_confirmation(app):
 
 
 def test_callbacks_ran_on_main_thread(app):
-    from headroom.ui import util
+    from headroom.interfaces.gtk import util
     assert util.callback_threads, "no worker callbacks recorded"
     assert all(util.callback_threads)
 
@@ -95,8 +95,8 @@ def test_finder_downloads(app):
 
 def _child_rows(*names, running_now=False):
     """Safe rows as the scanner builds them for ~/.cache/<name>: each with its own running spec."""
-    from headroom.core import procs
-    from headroom.core.models import CleanerDef, Option, ScanResult
+    from headroom.domain.models import CleanerDef, Option, ScanResult
+    from headroom.infrastructure import procs
     opt = Option(id="other-caches.child", label="Other", description="", rating="safe",
                  split=True, row_running=True)
     cleaner = CleanerDef(id="other-caches", label="Other caches", category="test-only", options=[opt])
@@ -106,8 +106,8 @@ def _child_rows(*names, running_now=False):
 
 
 def test_guard_uses_row_running_spec(app, monkeypatch):
-    from headroom.core import procs
-    from headroom.ui import window
+    from headroom.infrastructure import procs
+    from headroom.interfaces.gtk import window
     _cleaner, rows = _child_rows("busyapp", "idleapp")
     proc = procs.ProcInfo(1234, "busyapp", "/usr/bin/busyapp", ["busyapp"], "", os.getuid())
     monkeypatch.setattr(window.procs, "iter_procs", lambda *a, **k: iter([proc]))
@@ -140,7 +140,7 @@ def test_running_row_not_preselected(app, monkeypatch):
 
 # ------------------------------------------------------------------ task 13: UI conformance
 def _busy_proc():
-    from headroom.core import procs
+    from headroom.infrastructure import procs
     return procs.ProcInfo(1234, "busyapp", "/usr/bin/busyapp", ["busyapp"], "", os.getuid())
 
 
@@ -152,8 +152,8 @@ def _inject_rows(win, monkeypatch, rows, cleaner):
 
 
 def test_preview_clean_reruns_running_guard(app, monkeypatch):
-    from headroom.core import procs
-    from headroom.ui import window
+    from headroom.infrastructure import procs
+    from headroom.interfaces.gtk import window
     win = app.window
     win.__dict__.pop("_guard", None)  # an earlier test replaces the guard on the shared instance
     cleaner, rows = _child_rows("busyapp")
@@ -202,8 +202,8 @@ def test_preview_is_grouped_and_collapsible(app, monkeypatch):
 
 
 def test_dry_run_default_seeds_session(app, tmp_path):
-    from headroom.core.config import Config
-    from headroom.ui.window import MainWindow
+    from headroom.infrastructure.config import Config
+    from headroom.interfaces.gtk.window import MainWindow
     cfg = Config({"dry_run_default": True, "dry_run": False}, path=str(tmp_path / "c.json"))
     assert cfg["dry_run"] is False
     win = MainWindow(app, cfg)
@@ -227,7 +227,7 @@ def _descendants(w):
 def test_preferences_switch_binds_dry_run_default(app):
     from gi.repository import Adw
 
-    from headroom.ui.preferences import PreferencesWindow
+    from headroom.interfaces.gtk.preferences import PreferencesWindow
     win = app.window
     prefs = PreferencesWindow(win, win.config, lambda: None)
     try:
@@ -244,8 +244,8 @@ def test_preferences_switch_binds_dry_run_default(app):
 
 
 def test_location_shows_root_value_detail():
-    from headroom.core.models import CleanerDef, Option, ScanResult
-    from headroom.ui.category_view import describe_location
+    from headroom.domain.models import CleanerDef, Option, ScanResult
+    from headroom.interfaces.gtk.category_view import describe_location
     for oid, detail in (("snap.retain", "Currently keeping 2 revisions"),
                         ("timeshift.info", "3 snapshots on /dev/sda1")):
         opt = Option(id=oid, label="x", description="", rating="safe", report_only=True)
@@ -255,7 +255,7 @@ def test_location_shows_root_value_detail():
 
 
 def test_info_text_notes_running_row():
-    from headroom.ui.category_view import info_text
+    from headroom.interfaces.gtk.category_view import info_text
     cleaner, (busy,) = _child_rows("busyapp", running_now=True)
     text = info_text(busy)
     assert "must be closed" in text and "running now" in text
@@ -264,9 +264,9 @@ def test_info_text_notes_running_row():
 
 
 def test_large_files_page_texts_and_roots(app, tmp_path, monkeypatch):
-    from headroom.core import largefiles
-    from headroom.core.largefiles import Found
-    from headroom.ui import largefiles_view
+    from headroom.infrastructure import largefiles
+    from headroom.infrastructure.largefiles import Found
+    from headroom.interfaces.gtk import largefiles_view
     desc = largefiles_view.MODES["large"][1]
     assert "AppImage" in desc and "above the size threshold (Preferences)." not in desc
     f = Found("/x/tool.AppImage", "/x", 1, 1, 0.0, "file", category="AppImage")
@@ -315,7 +315,7 @@ def test_overview_go_button_has_accessible_label(app, monkeypatch):
 def test_worker_budget_caps_scan_and_jobs(app, monkeypatch):
     import threading
 
-    from headroom.ui import window
+    from headroom.interfaces.gtk import window
     b = window.WorkerBudget(4)
     assert b.acquire(3) == 3 and b.acquire(3) == 1
     b.release(4)
@@ -353,8 +353,8 @@ def test_worker_budget_caps_scan_and_jobs(app, monkeypatch):
 
 
 def _record_deleters(monkeypatch):
-    from headroom.core.models import CleanReport
-    from headroom.ui import window
+    from headroom.domain.models import CleanReport
+    from headroom.interfaces.gtk import window
     made = []
 
     class FakeDeleter:
@@ -373,7 +373,7 @@ def _run_clean(win, plan, **kw):
 
 
 def test_category_clean_does_not_allow_permanent(app, monkeypatch):
-    from headroom.core.models import CleanPlan
+    from headroom.domain.models import CleanPlan
     win = app.window
     made = _record_deleters(monkeypatch)
     monkeypatch.setitem(win.config, "user_file_method", "trash")
@@ -385,8 +385,8 @@ def test_category_clean_does_not_allow_permanent(app, monkeypatch):
 
 
 def test_trash_fallback_delete_answer_allows_permanent(app, monkeypatch, tmp_path):
-    from headroom.core.models import CleanReport, Entry
-    from headroom.ui import window
+    from headroom.domain.models import CleanReport, Entry
+    from headroom.interfaces.gtk import window
     win = app.window
     made = _record_deleters(monkeypatch)
     monkeypatch.setitem(win.config, "user_file_method", "trash")
@@ -399,8 +399,8 @@ def test_trash_fallback_delete_answer_allows_permanent(app, monkeypatch, tmp_pat
 
 
 def test_finder_buttons_trash_or_permanent(app, monkeypatch, tmp_path):
-    from headroom.core.largefiles import Found
-    from headroom.ui import largefiles_view
+    from headroom.infrastructure.largefiles import Found
+    from headroom.interfaces.gtk import largefiles_view
     win = app.window
     fp = win.finders["downloads"]
     f = tmp_path / "big.iso"
@@ -432,7 +432,7 @@ def test_finder_buttons_trash_or_permanent(app, monkeypatch, tmp_path):
 # ------------------------------------------------------------ task 17a: QA fixes in the UI
 def _synthetic_plan(root, n_files, group="Flow › Rows", commands=()):
     """A plan of *n_files* distinct-sized file entries (largest first) plus optional command rows."""
-    from headroom.core.models import CleanerDef, CleanPlan, Entry, Option, PlanItem, ScanResult
+    from headroom.domain.models import CleanerDef, CleanPlan, Entry, Option, PlanItem, ScanResult
     opt = Option(id="q17.rows", label="Rows", description="", rating="safe")
     cleaner = CleanerDef(id="q17", label="Flow", category="test-only", options=[opt])
     res = ScanResult(key="q17.rows", option=opt, cleaner=cleaner, label="Rows", size=1000)
@@ -446,7 +446,7 @@ def _labels(widget):
 
 
 def _closing(win, plan, excluded):
-    from headroom.ui.preview_dialog import PreviewDialog
+    from headroom.interfaces.gtk.preview_dialog import PreviewDialog
     closed = []
     dlg = PreviewDialog(win, plan, set(excluded), closed.append)
     dlg.present()
@@ -480,7 +480,7 @@ def test_preview_excluded_row_stays_listed_and_can_be_reticked(app, tmp_path):
 
 
 def test_preview_excluded_rows_past_limit_stay_listed(app, tmp_path, monkeypatch):
-    from headroom.ui import preview_dialog
+    from headroom.interfaces.gtk import preview_dialog
     monkeypatch.setattr(preview_dialog, "LIMIT", 2)
     win = app.window
     plan, paths = _synthetic_plan(str(tmp_path), 6)
@@ -491,7 +491,7 @@ def test_preview_excluded_rows_past_limit_stay_listed(app, tmp_path, monkeypatch
         more = [lbl.get_label() for lbl in _labels(dlg) if "not listed" in lbl.get_label()]
         assert len(more) == 1 and "3 more" in more[0]  # only the unlisted, ticked rows
         assert "1 excluded" in dlg.summary.get_label()
-        from headroom.ui.util import fmt_size
+        from headroom.interfaces.gtk.util import fmt_size
         ticked_total = sum(e.size for e in plan.items[0].entries if e.path != paths[5])
         assert fmt_size(ticked_total) in dlg.summary.get_label()  # includes the unlisted rows
     finally:
@@ -543,7 +543,7 @@ def test_downloads_subtitle_follows_user_file_method(app, monkeypatch):
 
 
 def test_preview_group_header_shows_full_label_and_size(app, tmp_path):
-    from headroom.ui.util import fmt_size
+    from headroom.interfaces.gtk.util import fmt_size
     win = app.window
     long_group = "A very long cleaner label › " + "a very long option label " * 6
     plan, _paths = _synthetic_plan(str(tmp_path), 3)
@@ -589,7 +589,7 @@ def test_project_junk_empty_state_points_to_preferences_paths(app):
 
 
 def test_preview_reticked_row_is_cleaned_and_forgotten(app, monkeypatch, tmp_path):
-    from headroom.core.models import CleanerDef, Entry, Option, ScanResult
+    from headroom.domain.models import CleanerDef, Entry, Option, ScanResult
     win = app.window
     win.__dict__.pop("_guard", None)
     p = str(tmp_path / "q17-row")
@@ -648,7 +648,7 @@ def test_project_junk_hint_wraps_instead_of_ellipsizing(app):
 
 
 def test_preferences_paths_show_home_as_tilde_and_keep_stored_value(app, monkeypatch):
-    from headroom.ui.preferences import PreferencesWindow, display_path
+    from headroom.interfaces.gtk.preferences import PreferencesWindow, display_path
     win = app.window
     home = os.path.expanduser("~")
     assert display_path(home) == "~" and display_path(home + "/proj/a") == "~/proj/a"

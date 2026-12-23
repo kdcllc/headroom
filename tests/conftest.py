@@ -22,7 +22,7 @@ def _no_host_tool_lookup():
 
     Session-scoped so the module-scoped UI ``app`` fixture is covered too.
     """
-    from headroom.core import commands
+    from headroom.infrastructure import commands
     real = commands.tool_cache_dir
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(commands, "tool_cache_dir", lambda kind: None)
@@ -40,7 +40,7 @@ def _tool_lookup_opt_out(request, monkeypatch):
     # tests/test_commands.py tests commands.tool_cache_dir itself (task 10): never guard those
     if (request.node.fspath.basename == "test_commands.py"
             or "real_tool_cache_dir" in request.fixturenames):
-        from headroom.core import commands
+        from headroom.infrastructure import commands
         monkeypatch.setattr(commands, "tool_cache_dir", _REAL_LOOKUP[0])
 
 
@@ -58,7 +58,7 @@ def home(tmp_path, monkeypatch):
 
 @pytest.fixture
 def policy(home):
-    from headroom.core.paths import SafetyPolicy
+    from headroom.domain.paths import SafetyPolicy
     return SafetyPolicy()
 
 
@@ -98,13 +98,13 @@ def app(tmp_path_factory):
     mp.setenv("HOME", str(home))
     for v in ("XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"):
         mp.delenv(v, raising=False)
-    from headroom.core import commands
+    from headroom.infrastructure import commands
     # keep the test inside the fake HOME: no docker/journal/snap probes, no tool commands
     mp.setattr(commands, "probe", lambda *a, **k: commands.Probe(None))
     mp.setattr(commands, "docker_accessible", lambda: False)
     mp.setattr(commands, "which", lambda tool: None)
     seed_home(str(home))
-    from headroom.core.config import Config
+    from headroom.infrastructure.config import Config
     cfg = Config.load()
     a = make_app(cfg)
     a.home = str(home)

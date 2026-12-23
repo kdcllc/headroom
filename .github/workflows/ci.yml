@@ -24,6 +24,7 @@ jobs:
             libadwaita-1-0 gir1.2-glib-2.0 policykit-1 desktop-file-utils appstream \
             python3-pytest xvfb dbus gettext dpkg-dev debhelper dh-python lintian
           pipx install ruff
+          pipx install pyright && pipx install import-linter && pipx install vulture
       - name: Toolkit versions
         run: python3 -c "import gi; gi.require_version('Gtk','4.0'); gi.require_version('Adw','1'); from gi.repository import Gtk, Adw; print(Gtk.get_major_version(), Gtk.get_minor_version(), Adw.get_major_version(), Adw.get_minor_version())"
       - name: Lint
@@ -31,6 +32,11 @@ jobs:
           ruff check headroom tests scripts helper/headroom-helper
           desktop-file-validate data/io.github.kdcllc.Headroom.desktop
           appstreamcli validate --no-net data/io.github.kdcllc.Headroom.metainfo.xml
+      - name: Design gate (types, layer contracts, layout, dead code; ADR 0001)
+        run: |
+          pyright
+          lint-imports --no-cache
+          vulture
       - name: Unit tests
         run: /usr/bin/python3 -m pytest tests --ignore=tests/ui -q
       - name: GUI smoke tests

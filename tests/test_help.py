@@ -6,7 +6,7 @@ import re
 import pytest
 
 from headroom import i18n
-from headroom.core import help as h
+from headroom.domain import help as h
 
 
 class FakeFr(gettext.NullTranslations):

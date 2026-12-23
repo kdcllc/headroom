@@ -221,7 +221,7 @@ def test_docker_actions_argv(helper):
 
 
 def test_parsers_agree_with_core(helper):
-    from headroom.core import parsers
+    from headroom.domain import parsers
     for name in ("snap_list_all.txt",):
         assert helper.parse_disabled_snaps(fixture_text(name)) == parsers.disabled_snaps(fixture_text(name))
     j = fixture_text("journalctl_disk_usage.txt")
@@ -274,7 +274,7 @@ def test_logs_rotated_matches_spec_set(helper, monkeypatch, tmp_path):
 def test_logs_rotated_deletion_set_equals_preview(helper, monkeypatch, tmp_path):
     import json as _json
 
-    from headroom.core.scanner import safe_glob
+    from headroom.infrastructure.scanner import safe_glob
     log = _fake_var_log(tmp_path, ROTATED_DELETE + ROTATED_KEEP)
     data = os.path.join(os.path.dirname(HELPER), "..", "data", "cleaners", "system.json")
     with open(data, encoding="utf-8") as fh:

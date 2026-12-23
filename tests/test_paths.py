@@ -2,8 +2,8 @@ import os
 
 import pytest
 
-from headroom.core import paths
-from headroom.core.paths import SafetyPolicy, is_within
+from headroom.domain import paths
+from headroom.domain.paths import SafetyPolicy, is_within
 
 from .conftest import write
 
