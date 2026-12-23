@@ -26,9 +26,9 @@ sudo apt update && sudo apt install -y python3 python3-gi python3-gi-cairo gir1.
     gir1.2-adw-1 libadwaita-1-0 gir1.2-glib-2.0 policykit-1 desktop-file-utils
 ```
 
-(`scripts/install-deps.sh` does the same; `scripts/install-deps.sh --dev` adds `python3-pytest xvfb gettext dpkg-dev debhelper dh-python lintian appstream imagemagick`.)
+(`scripts/install-deps.sh` does the same; `scripts/install-deps.sh --dev` adds `python3-pytest xvfb gettext dpkg-dev debhelper dh-python lintian appstream imagemagick`. The dev extras also need ruff, which apt doesn't ship: `pipx install ruff` (or `uv tool install ruff`).)
 
-Check the toolkit:
+Check the toolkit (`scripts/install-deps.sh` prints the same check):
 
 ```sh
 python3 -c "import gi; gi.require_version('Gtk','4.0'); gi.require_version('Adw','1'); from gi.repository import Gtk, Adw; print(Gtk.get_major_version(), Gtk.get_minor_version(), Adw.get_major_version(), Adw.get_minor_version())"
@@ -50,6 +50,8 @@ sudo apt install ./headroom_latest_all.deb
 scripts/build-deb.sh dist              # dpkg-deb build, needs only dpkg (verified here)
 # or, with debhelper + dh-python installed:
 make deb                               # dpkg-buildpackage -us -uc -b  -> ../headroom_0.1.0_all.deb
+sudo apt install ../headroom_*_all.deb # after make deb
+# or, after scripts/build-deb.sh dist / make deb-simple:
 sudo apt install ./dist/headroom_0.1.0_all.deb
 ```
 
@@ -144,11 +146,16 @@ Drop a JSON file into `~/.config/headroom/cleaners.d/`. Custom cleaners may targ
 ```
 
 The schema:
-- **Target `mode`**: `contents` (children of a directory), `glob` (`**` only under a cache root), `dir`, `file`, or `truncate`.
-- **Optional filters**: `exclude` (globs), `min_age_days`, `keep_newest_n`, and named `selector`s: `stale_workspace`, `superseded_extensions`, `versions`, `elf_core`, `owned_by_uid`, `snap_old_revisions`, `hf_models`.
+- **Target `mode`**: `contents` (children of a directory), `glob` (`**` only under a cache root), `dir`, `file`, or `truncate`. Mode `dir` needs a versioned/stale selector, `keep_newest_n`, `min_age_days` or `"versioned": true`.
+- **Target `versioned`**: bool, default `false`. Marks a `dir` target whose entries are version directories, which satisfies the mode `dir` rule above.
+- **Optional filters**: `exclude` (globs), `min_age_days`, `keep_newest_n`, and named `selector`s: `stale_workspace`, `superseded_extensions`, `versions`, `elf_core`, `owned_by_uid`, `snap_old_revisions`, `hf_models`, `maven_artifacts` (Maven artifact directories labelled with their groupId).
 - **Option fields**: `split: true` gives one row per entry; `overlap` groups options that measure the same bytes, so totals count them once.
+- **`row_running`**: bool, default `false`, valid only with `"split": true`. Each split row gets its own running-app check derived from the child name.
+- **`group_by`**: `"entry"` (default), `"base"` or `"label"`; valid only with `"split": true`. It sets how the Preview groups split rows; row keys are unique per option.
 
 Invalid files are skipped and reported in the terminal.
+
+Two config keys in `~/.config/headroom/config.json` matter for user files: `large_file_roots` (default `["~"]`, the folders the Large Files finder scans) and `dry_run_default` (default `true`, the *Start in dry-run mode* preference; it seeds the header **Dry run** toggle at launch, and the two are independent after that). `journal_size_mb` (journal cap) accepts 50-100000 MB. Rotated-log cleaning removes only `.gz`, `.old` and `.<digit>` files and never hidden files. Preview groups split rows by the option's `group_by`, and at most 4 workers run at once.
 
 ## Architecture
 
@@ -188,7 +195,7 @@ make docs        # regenerate docs/CLEANERS.md
 make pot         # needs gettext: xgettext -> po/headroom.pot
 ```
 
-CI (`.github/workflows/ci.yml`) runs on `ubuntu-22.04`. It installs the apt dependencies above, runs ruff, the unit tests and the GUI tests under xvfb, builds the `.deb` with `dpkg-buildpackage` and runs lintian.
+CI (`.github/workflows/ci.yml`) runs on `ubuntu-22.04`. It installs the apt dependencies above, runs ruff, the unit tests and the GUI tests under xvfb, builds the `.deb` with `debian/rules clean` and `debian/rules binary` (which skips `dpkg-genbuildinfo`) and runs lintian.
 
 ## Releases
 
@@ -196,7 +203,7 @@ CI (`.github/workflows/ci.yml`) runs on `ubuntu-22.04`. It installs the apt depe
 
 1. It reruns the full CI workflow on the merge commit. If any check fails, nothing is published.
 2. It stamps the version `<__version__>+r<run number>` (e.g. `0.1.0+r7`) into `headroom/__init__.py` and `debian/changelog` with `scripts/set-version.sh`. Each merge gets a unique version that `apt` sees as an upgrade.
-3. It builds the package with `dpkg-buildpackage` and creates the GitHub Release `v0.1.0-r7` on that commit, with these assets:
+3. It builds the package with `debian/rules binary` and creates the GitHub Release `v0.1.0-r7` on that commit, with these assets:
    - `headroom_<version>_all.deb`
    - `headroom_latest_all.deb`, a stable name for the `releases/latest/download/` link
    - `SHA256SUMS`
@@ -222,6 +229,16 @@ Headroom has to read and delete other apps' data across `$HOME`, call host tools
 7. **Hugging Face** rows delete the `models--*` directory directly; this is the spec's last-resort method, and it's equivalent to `hf cache rm` for one repo.
 8. **Estimated sizes** are marked with `~`: unused Flatpak runtimes, the journal after vacuum, and `docker system prune`. `pnpm store prune` shows the whole store size, but only unreferenced packages are removed.
 9. **Minimum window size** is 900×600 as specified, so the `Adw.Leaflet` folds only when the content can't fit (for example with large-text scaling).
+10. **Rename mapping.** The spec's `jammy_cleaner` is `headroom`; extra core and UI modules exist (`parsers`, `planner`, `selectors`, `trash`, `overview`, `util`, `i18n`).
+11. **Mode `command`** is an option-level allow-listed `command` field; unknown ids are rejected at load.
+12. **`dry_run` is not passed to `commands`/`privileged`.** The Deleter gates before calling them, which is stricter than the spec.
+13. **No keep-newest-session logic for editor logs.** The running-app guard blocks deleting a running editor's logs instead.
+14. **Snap Code config root** is `~/snap/code/current/.config/Code` only; old revisions' config is still offered wholesale via `snap_revisions`.
+15. **The helper never reads `PKEXEC_UID`**, because every target is a fixed system path.
+16. **Widgets outside the spec §2 allow-list** are basic GTK 4.6 widgets or named elsewhere in the spec §5. This includes `Gtk.TreeExpander`, used by the grouped Preview.
+17. **`core/trash.py` lazily imports `Gio`/`GLib`** (no Gtk/Adw) for `Gio.File.trash`, with a pure-Python fallback.
+18. **Desktop entry** has all nine spec keys plus a harmless extra `GenericName`.
+19. **Timeshift summary** shows snapshot count, backup device and (when printed) free space, but not snapshot size: `timeshift --list` prints no sizes.
 
 ## What was verified (and what wasn't)
 
@@ -233,12 +250,12 @@ Headroom has to read and delete other apps' data across `$HOME`, call host tools
   - The real clean removed exactly the selected items; `settings.json` and `state.vscdb` were untouched, and `.xsession-errors` was truncated, not deleted.
   - The confirmation stayed disabled until the checkboxes were ticked and `DELETE` was typed.
   - All worker callbacks ran on the main thread.
-- `scripts/build-deb.sh` builds the `.deb`. Its contents and permissions were inspected; the packaged registry loads 66 cleaners / 173 options, and the packaged helper refuses to run without root.
+- `scripts/build-deb.sh` builds the `.deb` (dpkg-deb only). Its contents and permissions were inspected; the packaged registry loads 66 cleaners / 175 options, and the packaged helper refuses to run without root.
 
 **Not verified here** (see TESTING.md for the manual matrix):
 - **Real `pkexec` runs of the helper.** The helper wasn't installed system-wide here; all its actions are unit-tested with a mocked `subprocess.run` and temporary directories.
-- **`dpkg-buildpackage` / lintian.** debhelper and dh-python aren't installed on this machine; CI runs both.
+- **`dpkg-buildpackage` / `debian/rules binary` / lintian.** debhelper and dh-python aren't installed on this machine, so `make deb` can't run here; CI and the release workflow build with `debian/rules binary`, and CI runs lintian.
 - **`sudo apt install ./headroom_*.deb`** on a clean VM.
 - **A Wayland session.** Only X11 was tested, via Xvfb.
-- **Translations.** No `.po` files yet, and `xgettext` wasn't available to produce the `.pot`.
+- **Translations.** No `.po` files yet, and `make pot` needs gettext, which isn't installed on this host, so no `.pot` was produced.
 - **Paths for apps not installed here.** These are Slack, Discord, Teams, Obsidian, Postman, Element, Mattermost, Notion, Spotify, Edge, Chromium, the VS Code snap and Flatpak variants, VSCodium, JetBrains, Android, Unity, Homebrew, conda, Timeshift and Flatpak itself. They follow the documented layouts in the spec, but nothing here confirmed them on disk.
