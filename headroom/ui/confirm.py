@@ -6,11 +6,29 @@ from collections.abc import Callable
 
 from gi.repository import Gtk
 
+from ..core import planner
 from ..core.models import CleanPlan
 from ..i18n import _, ngettext
 from .util import fmt_size
 
 CONFIRM_WORD = "DELETE"
+
+
+def _deletions(plan: CleanPlan) -> tuple[int, int, bool]:
+    """(user files deleted permanently, their bytes, whether anything else is deleted or reset)."""
+    n = size = 0
+    other = False
+    for item in plan.items:
+        other = other or bool(item.commands or item.root_actions)
+        for e in item.entries:
+            if e.action != "delete":
+                continue
+            if planner.is_user_content(item.result, e):
+                n += 1
+                size += e.size
+            else:
+                other = True
+    return n, size, other
 
 
 def confirm_clean(parent: Gtk.Window, plan: CleanPlan, on_confirm: Callable[[], None]) -> Gtk.MessageDialog:
@@ -35,7 +53,15 @@ def confirm_clean(parent: Gtk.Window, plan: CleanPlan, on_confirm: Callable[[], 
     trash_items = sum(1 for i in plan.items for e in i.entries if e.action == "trash")
     if trash_items and not plan.dry_run:
         body += "\n" + _("{n} user files will be moved to the Trash.").format(n=trash_items)
-    if not plan.dry_run:
+    user_n, user_size, other_deletes = _deletions(plan)
+    perm_files = user_n > 0 and not plan.dry_run
+    cache_wording = not (perm_files and not other_deletes)  # only user files are deleted: no cache text
+    if perm_files:
+        body += "\n" + ngettext(
+            "{n} file ({size}) will be permanently deleted and cannot be recovered.",
+            "{n} files ({size}) will be permanently deleted and cannot be recovered.",
+            user_n).format(n=user_n, size=fmt_size(user_size))
+    if cache_wording and not plan.dry_run:
         body += "\n" + _("Deleted caches cannot be restored.")
 
     dlg = Gtk.MessageDialog(transient_for=parent, modal=True, message_type=Gtk.MessageType.WARNING,
@@ -52,8 +78,13 @@ def confirm_clean(parent: Gtk.Window, plan: CleanPlan, on_confirm: Callable[[], 
     def update(*_a) -> None:
         go.set_sensitive(all(req() for req in requirements))
 
-    if counts["caution"] or counts["advanced"]:
+    if (counts["caution"] or counts["advanced"]) and cache_wording:
         cb = Gtk.CheckButton(label=_("I understand these items will be rebuilt/re-downloaded or reset state"))
+        cb.connect("toggled", update)
+        area.append(cb)
+        requirements.append(cb.get_active)
+    if perm_files:
+        cb = Gtk.CheckButton(label=_("I understand these files will be permanently deleted"))
         cb.connect("toggled", update)
         area.append(cb)
         requirements.append(cb.get_active)

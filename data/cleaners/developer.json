@@ -46,12 +46,12 @@
     "id": "yarn", "label": "Yarn", "category": "Developer Caches",
     "options": [
       {"id": "yarn.classic", "label": "Yarn classic cache",
-       "description": "~/.cache/yarn. Uses `yarn cache clean` when yarn is installed.",
+       "description": "The yarn cache folder (~/.cache/yarn by default; asked from yarn itself). Uses `yarn cache clean` when yarn is installed.",
        "rating": "safe", "command": "yarn.clean",
-       "targets": [{"mode": "contents", "path": "~/.cache/yarn"}]},
+       "targets": [{"mode": "contents", "path": "{yarn_cache}"}]},
       {"id": "yarn.berry", "label": "Yarn Berry global cache",
-       "description": "~/.yarn/berry/cache.",
-       "rating": "safe",
+       "description": "~/.yarn/berry/cache. Uses `yarn cache clean --mirror` when yarn is installed.",
+       "rating": "safe", "command": "yarn.clean_mirror",
        "targets": [{"mode": "contents", "path": "~/.yarn/berry/cache"}]}
     ]
   },
@@ -120,9 +120,9 @@
   {
     "id": "maven", "label": "Maven", "category": "Developer Caches",
     "options": [{"id": "maven.repository", "label": "Local repository",
-      "description": "~/.m2/repository, one row per top-level group. Locally installed SNAPSHOT artifacts are lost.",
-      "rating": "caution", "split": true,
-      "targets": [{"mode": "contents", "path": "~/.m2/repository"}]}]
+      "description": "~/.m2/repository, one row per groupId (for example org.apache.maven). Locally installed SNAPSHOT artifacts are lost.",
+      "rating": "caution", "split": true, "group_by": "label",
+      "targets": [{"mode": "contents", "path": "~/.m2/repository", "selector": "maven_artifacts"}]}]
   },
   {
     "id": "nuget", "label": "NuGet / .NET", "category": "Developer Caches",
@@ -155,8 +155,13 @@
     "options": [
       {"id": "huggingface.models", "label": "Downloaded model / dataset",
        "description": "One row per cached repository in the hub cache (respects HF_HOME / HF_HUB_CACHE). Re-downloads can be many GB.",
-       "rating": "caution", "split": true,
+       "rating": "caution", "split": true, "overlap": "hf-hub",
        "targets": [{"mode": "contents", "path": "{hf_hub}", "selector": "hf_models"}]},
+      {"id": "huggingface.prune", "label": "Unreferenced revisions (hf cache prune)",
+       "description": "Runs `hf cache prune -y`, which removes only detached (unreferenced) revisions of cached repositories. The size shown is the whole hub cache, an upper bound of what is freed. Only available when the hf tool is installed.",
+       "rating": "caution", "method": "command", "command": "hf.prune", "command_only": true,
+       "overlap": "hf-hub",
+       "targets": [{"mode": "contents", "path": "{hf_hub}"}]},
       {"id": "huggingface.xet", "label": "Xet chunk cache",
        "description": "{HF_HOME}/xet.",
        "rating": "caution",
@@ -253,7 +258,7 @@
       {"id": "android.system_images", "label": "Emulator system images",
        "description": "~/Android/Sdk/system-images/<api>. Re-download with the SDK manager.",
        "rating": "advanced", "split": true,
-       "targets": [{"mode": "dir", "path": "~/Android/Sdk/system-images/*"}]}
+       "targets": [{"mode": "dir", "path": "~/Android/Sdk/system-images/*", "versioned": true}]}
     ]
   },
   {

@@ -75,7 +75,8 @@
         "description": "~/.var/app/<app>/cache for each Flatpak app. Close the app first.",
         "rating": "safe",
         "split": true,
-        "targets": [{"mode": "dir", "path": "~/.var/app/*/cache"}]
+        "group_by": "base",
+        "targets": [{"mode": "contents", "path": "~/.var/app/*/cache"}]
       }
     ]
   },
@@ -88,6 +89,7 @@
         "description": "Everything else in ~/.cache, one row per folder. Usually regenerable, but the owning application must be closed and may need to re-download or rebuild data.",
         "rating": "caution",
         "split": true,
+        "row_running": true,
         "exclude_known": true,
         "targets": [{"mode": "contents", "path": "~/.cache",
                      "exclude": ["thumbnails", "mesa_shader_cache", "mesa_shader_cache_db", "nvidia",

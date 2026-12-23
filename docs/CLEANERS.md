@@ -125,7 +125,7 @@ Ratings: **S** Safe (regenerable) · **C** Caution (side effects) · **A** Advan
 | npm | npm package cache (_cacache) | S |  | delete | `npm cache clean --force` (else delete)<br>contents: `~/.npm/_cacache` |
 | npm | npm logs and npx cache | S |  | delete | contents: `~/.npm/_logs`<br>contents: `~/.npm/_npx` |
 | Yarn | Yarn classic cache | S |  | delete | `yarn cache clean` (else delete)<br>contents: `~/.cache/yarn` |
-| Yarn | Yarn Berry global cache | S |  | delete | contents: `~/.yarn/berry/cache` |
+| Yarn | Yarn Berry global cache | S |  | delete | `yarn cache clean --mirror` (else delete)<br>contents: `~/.yarn/berry/cache` |
 | pnpm | pnpm content store | S |  | delete | `pnpm store prune` (else delete)<br>contents: `~/.local/share/pnpm/store` |
 | node-gyp / nvm | node-gyp headers and nvm download cache | S |  | delete | contents: `~/.cache/node-gyp`<br>contents: `~/.nvm/.cache` |
 | Go | Go build cache | S |  | delete | `go clean -cache` (else delete)<br>contents: `~/.cache/go-build` |
@@ -140,6 +140,7 @@ Ratings: **S** Safe (regenerable) · **C** Caution (side effects) · **A** Advan
 | NuGet / .NET | Global packages folder | C |  | delete | `dotnet nuget locals all --clear` (else delete)<br>contents: `~/.nuget/packages` |
 | conda / mamba | Package cache (pkgs) | S |  | delete | `conda clean --all -y` (else delete)<br>contents: `~/anaconda3/pkgs`<br>contents: `~/miniconda3/pkgs`<br>contents: `~/miniforge3/pkgs`<br>contents: `~/mambaforge/pkgs`<br>contents: `~/.conda/pkgs` |
 | Hugging Face | Downloaded model / dataset | C |  | delete | contents: `~/.cache/huggingface/hub` |
+| Hugging Face | Unreferenced revisions (hf cache prune) | C |  | command | `hf cache prune -y`<br>contents: `~/.cache/huggingface/hub` |
 | Hugging Face | Xet chunk cache | C |  | delete | contents: `~/.cache/huggingface/xet` |
 | PyTorch | Compiled kernels | S |  | delete | contents: `~/.cache/torch/kernels` |
 | PyTorch | Torch Hub downloads | C |  | delete | contents: `~/.cache/torch/hub` |
@@ -167,7 +168,7 @@ Ratings: **S** Safe (regenerable) · **C** Caution (side effects) · **A** Advan
 | Font cache | Fontconfig cache | S |  | delete | contents: `~/.cache/fontconfig` |
 | GNOME Tracker | Search index (tracker3) | S |  | delete | contents: `~/.cache/tracker3` |
 | Apport | Apport client cache | S |  | delete | contents: `~/.cache/apport` |
-| Flatpak app caches | Per-app Flatpak caches | S |  | delete | dir: `~/.var/app/*/cache` |
+| Flatpak app caches | Per-app Flatpak caches | S |  | delete | contents: `~/.var/app/*/cache` |
 | Other application caches (~/.cache) | Per-application cache folder | C |  | delete | contents: `~/.cache` |
 
 ## System
@@ -196,6 +197,7 @@ Ratings: **S** Safe (regenerable) · **C** Caution (side effects) · **A** Advan
 |---|---|---|---|---|---|
 | Docker | Build cache (dangling) | S |  | command | `docker builder prune -f`<br>(root fallback `docker.builder`) |
 | Docker | All build cache | C |  | command | `docker builder prune -f --all`<br>(root fallback `docker.builder`) |
+| Docker | Build cache older than 7 days | S |  | command | `docker builder prune -f --filter until=168h`<br>(root fallback `docker.builder`) |
 | Docker | Stopped containers, unused networks, dangling images | C |  | command | `docker system prune -f`<br>(root fallback `docker.system`) |
 | Docker | All images not used by a container | C |  | command | `docker image prune -a -f`<br>(root fallback `docker.images_all`) |
 | Docker | Unused anonymous volumes | A |  | command | `docker volume prune -f`<br>(root fallback `docker.volumes`) |

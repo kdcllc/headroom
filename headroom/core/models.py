@@ -8,6 +8,7 @@ from typing import Any
 RATINGS = ("safe", "caution", "advanced")
 RATING_ORDER = {r: i for i, r in enumerate(RATINGS)}
 MODES = ("contents", "glob", "dir", "truncate", "file")
+GROUP_BY = ("entry", "base", "label")
 METHODS = ("delete", "trash", "truncate", "reset_xbel", "command", "root_action", "report")
 
 
@@ -21,6 +22,7 @@ class Target:
     selector: str | None = None    # named special selector (see selectors.py)
     selector_args: dict[str, Any] = field(default_factory=dict)
     companions: bool = False       # Trash: also delete matching info/*.trashinfo
+    versioned: bool = False        # mode "dir": one folder per version (documentation only)
 
 
 @dataclass
@@ -39,12 +41,14 @@ class Option:
     root_fallback: dict[str, Any] | None = None  # used if command unavailable
     probe: str | None = None           # size probe id (commands.py) for command/root items
     probe_paths: list[str] = field(default_factory=list)  # read-only sizing for root items
-    split: bool = False                # one result row per entry
+    split: bool = False                # several result rows (see group_by)
+    group_by: str = "entry"            # split only: "entry" | "base" | "label" (see GROUP_BY)
     report_only: bool = False
     extra_confirmation: str | None = None
     note: str | None = None            # shown in the info popover
     exclude_known: bool = False        # generic ~/.cache/* rows
     overlap: str | None = None         # options measuring the same bytes; totals count the max
+    row_running: bool = False          # split only: each row carries its own running-app spec
     cleaner_id: str = ""
 
 
@@ -81,6 +85,7 @@ class Entry:
     mtime: float = 0.0             # newest mtime inside
     action: str = "delete"         # delete | trash | truncate | reset_xbel
     label: str | None = None
+    group: str | None = None       # name of the glob base it came from (split group_by="base")
     companions: list[str] = field(default_factory=list)
     dev: int = 0
     ino: int = 0
@@ -104,6 +109,12 @@ class ScanResult:
     unavailable: str | None = None     # reason the row cannot be cleaned
     errors: int = 0
     detail: str | None = None          # extra subtitle text (e.g. decoded workspace path)
+    running: RunningSpec | None = None  # per-row app spec (option.row_running); None = cleaner's
+    running_now: bool = False           # that per-row app is running (set by the scanner)
+
+    @property
+    def requires_app_closed(self) -> bool:
+        return self.option.requires_app_closed or self.running is not None
 
     @property
     def rating(self) -> str:
@@ -119,16 +130,17 @@ class ScanResult:
 def total_size(results) -> int:
     """Sum of sizes where options in the same ``overlap`` group count once (max)."""
     total = 0
-    groups: dict[tuple[str, str], int] = {}
+    groups: dict[tuple[str, str], dict[str, int]] = {}
     for r in results:
         if r.option.report_only or not r.size_known:
             continue
         if r.option.overlap:
-            k = (r.cleaner.id, r.option.overlap)
-            groups[k] = max(groups.get(k, 0), r.size)
+            per_option = groups.setdefault((r.cleaner.id, r.option.overlap), {})
+            # rows of one split option add up; competing options count the largest
+            per_option[r.option.id] = per_option.get(r.option.id, 0) + r.size
         else:
             total += r.size
-    return total + sum(groups.values())
+    return total + sum(max(per.values()) for per in groups.values())
 
 
 @dataclass

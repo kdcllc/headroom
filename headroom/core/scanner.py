@@ -17,6 +17,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any
 
+from ..i18n import N_, _
 from . import commands, paths, procs, selectors
 from .models import CleanerDef, Entry, Option, ScanResult, Target
 from .registry import Registry
@@ -182,6 +183,7 @@ class ScanContext:
     now: float = field(default_factory=time.time)
     run_probes: bool = True
     root_sizes: dict[str, int] = field(default_factory=dict)  # from helper --scan
+    root_values: dict[str, Any] = field(default_factory=dict)  # non-size values, same scan
 
 
 def _excluded(path: str, base: str, patterns: Iterable[str]) -> bool:
@@ -222,7 +224,7 @@ def collect_target(target: Target, option: Option, ctx: ScanContext) -> list[Ent
     policy = ctx.policy
     action = {"trash": "trash", "truncate": "truncate", "reset_xbel": "reset_xbel"}.get(
         option.method, "delete")
-    groups: list[tuple[str, list[str]]] = []   # (base dir, candidate paths)
+    groups: list[tuple[str, list[str], str]] = []   # (base dir, candidate paths, group name)
     for match in safe_glob(target.path, policy):
         base = _resolve_base(match, policy)
         if base is None:
@@ -233,13 +235,19 @@ def collect_target(target: Target, option: Option, ctx: ScanContext) -> list[Ent
                     continue
             except OSError:
                 continue
-            groups.append((base, _children(base)))
+            groups.append((base, _children(base), _group_name(target.path, match, False)))
         else:
-            groups.append((os.path.dirname(base), [base]))
+            groups.append((os.path.dirname(base), [base],
+                           _group_name(target.path, os.path.dirname(match), True)))
 
     env = selectors.SelectorEnv(ctx.config, now=ctx.now)
     entries: list[Entry] = []
-    for base, cands in groups:
+    # keep_newest_n counts per base directory for ``contents`` targets and across
+    # all matches of the target for glob/dir/file targets (one group per match
+    # would otherwise leave nothing to offer)
+    pooled = target.mode != "contents"
+    pool: list[Entry] = []
+    for base, cands, gname in groups:
         cands = [c for c in cands if not _excluded(c, base, target.exclude)]
         if option.exclude_known:
             cands = [c for c in cands if os.path.realpath(c) not in ctx.known_dirs]
@@ -281,7 +289,7 @@ def collect_target(target: Target, option: Option, ctx: ScanContext) -> list[Ent
                 path=path, root=policy.root_for(path) or os.path.dirname(path), kind=kind,
                 size=u.disk, apparent=u.apparent, count=max(u.count, 1),
                 mtime=u.newest or st.st_mtime, action=e_action, label=label,
-                companions=companions, dev=st.st_dev, ino=st.st_ino,
+                group=gname, companions=companions, dev=st.st_dev, ino=st.st_ino,
             ))
         if target.min_age_days is not None:
             days = target.min_age_days
@@ -289,11 +297,42 @@ def collect_target(target: Target, option: Option, ctx: ScanContext) -> list[Ent
                 days = ctx.config.get(days[1:], 90)
             cutoff = ctx.now - float(days) * 86400
             group = [e for e in group if e.mtime < cutoff]
+        if pooled:
+            pool.extend(group)
+            continue
         if target.keep_newest_n:
-            group.sort(key=lambda e: e.mtime, reverse=True)
-            group = group[int(target.keep_newest_n):]
+            group = _drop_newest(group, int(target.keep_newest_n))
         entries.extend(group)
+    if pooled:
+        if target.keep_newest_n:
+            pool = _drop_newest(pool, int(target.keep_newest_n))
+        entries.extend(pool)
     return entries
+
+
+def _drop_newest(group: list[Entry], n: int) -> list[Entry]:
+    """Everything but the *n* newest entries (ties broken by path, deterministic)."""
+    return sorted(group, key=lambda e: (e.mtime, e.path), reverse=True)[n:]
+
+
+def _group_name(pattern: str, base: str, parent: bool) -> str:
+    """The part of a matched base path that the glob's wildcard segments matched.
+
+    ``~/.var/app/*/cache`` matched at ``.../app/org.mozilla.firefox/cache`` gives
+    ``org.mozilla.firefox``. With *parent* the last pattern segment is dropped
+    (dir/file/glob targets group by the parent of the match). A pattern without
+    a wildcard segment, or one that cannot be aligned with the path (``**``,
+    resolved symlinks), falls back to the base directory's own name.
+    """
+    pparts = [p for p in pattern.split("/") if p]
+    if parent:
+        pparts = pparts[:-1]
+    bparts = [p for p in base.split("/") if p]
+    if len(pparts) == len(bparts):
+        names = [b for p, b in zip(pparts, bparts, strict=True) if paths.has_glob(p)]
+        if names:
+            return "/".join(names)
+    return os.path.basename(base.rstrip("/")) or base
 
 
 def _dedupe(entries: list[Entry]) -> list[Entry]:
@@ -333,31 +372,26 @@ def scan_option(option: Option, cleaner: CleanerDef, ctx: ScanContext) -> list[S
             if ctx.helper_available:
                 base.root_actions = [_resolve_params(option.root_fallback, ctx.config)]
             else:
-                base.unavailable = HELPER_MISSING
+                base.unavailable = _(HELPER_MISSING)
         elif option.command_only or not entries:
-            base.unavailable = f"{commands.COMMANDS[option.command].tools[0]} is not installed"
+            base.unavailable = _("{tool} is not installed").format(
+                tool=commands.COMMANDS[option.command].tools[0])
     if option.root_action:
         base.root_actions = [_resolve_params(option.root_action, ctx.config)]
         if not ctx.helper_available:
-            base.unavailable = HELPER_MISSING
+            base.unavailable = _(HELPER_MISSING)
 
     if option.root or option.probe or option.probe_paths:
         _size_probe(base, option, ctx)
+        base.detail = base.detail or _root_value_detail(option, ctx)
         if option.targets:
             base.entries = entries
         if option.report_only:
-            return [base] if (base.size or not base.size_known) else []
+            return [base] if (base.size or not base.size_known or base.detail) else []
         return [base] if (base.size or not base.size_known or base.root_actions or base.commands) else []
 
     if option.split:
-        out = []
-        for e in entries:
-            r = ScanResult(key=f"{option.id}:{os.path.basename(e.path)}", option=option,
-                           cleaner=cleaner, label=e.label or os.path.basename(e.path),
-                           entries=[e], size=e.size, apparent=e.apparent, count=e.count,
-                           mtime=e.mtime, detail=e.path)
-            out.append(r)
-        return out
+        return _split_rows(option, cleaner, entries)
 
     base.entries = entries
     base.size = sum(e.size for e in entries)
@@ -371,22 +405,157 @@ def scan_option(option: Option, cleaner: CleanerDef, ctx: ScanContext) -> list[S
     return [base]
 
 
-HELPER_MISSING = ("Install the .deb (or run `sudo make install-helper`) "
-                  "to enable system cleaning")
+def _prune_nested(entries: list[Entry]) -> list[Entry]:
+    """Drop every entry that is a proper ancestor of another entry (keep the deepest).
+
+    An ancestor entry would delete the descendant's data and count its bytes
+    twice; the descendant keeps its own row, so each path is sized exactly once.
+    """
+    all_paths = sorted({e.path for e in entries})
+    ancestors = {p for p in all_paths
+                 if any(q.startswith(p.rstrip("/") + "/") for q in all_paths)}
+    return [e for e in entries if e.path not in ancestors]
+
+
+def _disambiguate(rows: list[tuple[str, str, list[Entry]]]) -> list[tuple[str, str]]:
+    """Unique ``(key suffix, label)`` per ``(name, label, entries)`` row, in input order.
+
+    Rows must arrive path-sorted. A name shared by several rows is first
+    extended with ``@<segment>``: the nearest ancestor directory name of the
+    row's first entry that differs between those rows (the parent name when
+    none differs). Whatever still collides then gets ``#2``, ``#3``... in path
+    order. The result does not depend on scan order and no row is dropped.
+    """
+    names = [name for name, _label, _entries in rows]
+    out = [(name, label) for name, label, _entries in rows]
+    for name in {n for n in names if names.count(n) > 1}:
+        idx = [i for i, n in enumerate(names) if n == name]
+        chains = []
+        for i in idx:
+            parent = os.path.dirname(min(e.path for e in rows[i][2]))
+            chains.append([p for p in reversed(parent.split("/")) if p])
+        pick = 0
+        for depth in range(max(len(c) for c in chains)):
+            seg = [c[depth] if depth < len(c) else "" for c in chains]
+            if len(set(seg)) == len(seg):
+                pick = depth
+                break
+        for i, chain in zip(idx, chains, strict=True):
+            seg = chain[pick] if pick < len(chain) else ""
+            out[i] = (f"{name}@{seg}", f"{rows[i][1]} ({seg})")
+    taken = {key for key, _label in out}
+    seen: set[str] = set()
+    for i, (key, label) in enumerate(out):
+        if key in seen:
+            n = 2
+            while f"{key}#{n}" in taken:
+                n += 1
+            taken.add(f"{key}#{n}")
+            out[i] = (f"{key}#{n}", f"{label} #{n}")
+        seen.add(key)
+    return out
+
+
+def _split_rows(option: Option, cleaner: CleanerDef, entries: list[Entry]) -> list[ScanResult]:
+    """Rows of a ``split`` option, grouped per ``option.group_by``.
+
+    ``entry``: one row per entry (key ``<id>:<basename>``); ``base``: one row per
+    matched base directory (key ``<id>:<group name>``); ``label``: one row per
+    selector label. Row keys are unique per option in every mode (the UI keys
+    rows in a dict, so a duplicate would silently drop a row).
+    """
+    entries = sorted(_prune_nested(entries), key=lambda e: e.path)
+    buckets: dict[tuple[str, str], list[Entry]] = {}
+    for e in entries:
+        if option.group_by == "base":
+            ident = (os.path.dirname(e.path), e.group or os.path.basename(os.path.dirname(e.path)))
+        elif option.group_by == "label":
+            name = e.label or os.path.basename(e.path)
+            ident = (name, name)
+        else:
+            ident = (e.path, os.path.basename(e.path))
+        buckets.setdefault(ident, []).append(e)
+    rows = [(name, (items[0].label or name) if option.group_by == "entry" else name, items)
+            for (_ident, name), items in buckets.items()]
+    rows.sort(key=lambda r: min(e.path for e in r[2]))
+    results = []
+    for (name, label), (_n, _l, items) in zip(_disambiguate(rows), rows, strict=True):
+        row_spec = (procs.spec_for_child(os.path.basename(items[0].path))
+                    if option.row_running else None)
+        results.append(ScanResult(
+            key=f"{option.id}:{name}", option=option, cleaner=cleaner, label=label,
+            running=row_spec,
+            entries=items, size=sum(e.size for e in items),
+            apparent=sum(e.apparent for e in items), count=sum(e.count for e in items),
+            mtime=max(e.mtime for e in items),
+            detail=items[0].path if len(items) == 1 else os.path.dirname(items[0].path)))
+    return results
+
+
+HELPER_MISSING = N_("Install the .deb (or run `sudo make install-helper`) "
+                    "to enable system cleaning")
+
+
+def root_size_for(option: Option, ctx: ScanContext) -> int | None:
+    """Size measured by the helper ``--scan`` for this option's root action, if any.
+
+    Looks at ``root_action`` first, then ``root_fallback`` (reusable for any
+    option that is cleaned through the helper, e.g. report-only rows).
+    """
+    for action in (option.root_action, option.root_fallback):
+        if action and action["id"] in ctx.root_sizes:
+            return ctx.root_sizes[action["id"]]
+    return None
+
+
+def _fmt_bytes(n: int) -> str:
+    size = float(n)
+    for unit in ("B", "KB", "MB", "GB"):
+        if size < 1000:
+            return f"{size:.0f} {unit}" if unit == "B" else f"{size:.1f} {unit}"
+        size /= 1000
+    return f"{size:.1f} TB"
+
+
+def _root_value_detail(option: Option, ctx: ScanContext) -> str | None:
+    """Option detail from a non-size helper ``--scan`` value (snap.retain, timeshift.info)."""
+    value = ctx.root_values.get(option.id)
+    if option.id == "snap.retain" and isinstance(value, int) and not isinstance(value, bool):
+        return _("Currently keeping {n} revisions").format(n=value)
+    if option.id == "timeshift.info" and isinstance(value, dict):
+        n, dev, free = value.get("snapshots"), value.get("device"), value.get("free_bytes")
+        if not isinstance(n, int) or not isinstance(dev, str):
+            return None
+        text = _("{n} snapshots on {device}").format(n=n, device=dev)
+        if isinstance(free, int):
+            text += _(", {free} free").format(free=_fmt_bytes(free))
+        return text
+    return None
 
 
 def _size_probe(result: ScanResult, option: Option, ctx: ScanContext) -> None:
-    if option.root_action and option.root_action["id"] in ctx.root_sizes:
-        result.size = ctx.root_sizes[option.root_action["id"]]
+    root_size = root_size_for(option, ctx)
+    if root_size is not None and option.root_action:
+        result.size = root_size
         return
     if option.probe and ctx.run_probes:
         p = commands.probe(option.probe, ctx.config)
         if p.size is None:
-            result.size_known = False
+            if root_size is not None:
+                # the user cannot query the tool (e.g. not in the docker group):
+                # fall back to the size the helper measured as root. Options that
+                # share a root id (docker.builder / builder_all) show the same
+                # number; ``overlap`` totals count it once.
+                result.size = root_size
+            else:
+                result.size_known = False
         else:
-            result.size = p.size
+            result.size = p.size            # a size the user can see wins over root's
             result.approximate = p.approximate
         result.detail = p.detail
+        return
+    if root_size is not None:
+        result.size = root_size
         return
     if option.probe_paths:
         seen: set[tuple[int, int]] = set()
@@ -451,6 +620,9 @@ def scan(registry: Registry, ctx: ScanContext, *, progress: ProgressFn | None = 
                                    unavailable=f"scan error: {exc}", size_known=False)
                     results.append(r)
         running = procs.is_running(c.running, procs=proc_list)
+        for r in results:
+            if r.running is not None:
+                r.running_now = procs.is_running(r.running, procs=proc_list)
         with lock:
             out[c.id] = results
             done += 1

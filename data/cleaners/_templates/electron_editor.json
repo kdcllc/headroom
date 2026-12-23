@@ -117,6 +117,7 @@
     },
     {
       "id": "{id}.global_storage_info",
+      "requires_app_closed": true,
       "label": "Global extension/AI state (globalStorage) — report only",
       "description": "state.vscdb holds global extension and AI chat/agent history and can grow to tens of GB. It is never deleted by this app; clear history from inside the editor instead.",
       "rating": "advanced",
@@ -141,6 +142,7 @@
     },
     {
       "id": "{id}.server_bin",
+      "requires_app_closed": true,
       "label": "Old remote server builds",
       "description": "Server binaries for previous editor versions (bin/<commit>). The newest one is kept.",
       "rating": "safe",
@@ -151,6 +153,7 @@
     },
     {
       "id": "{id}.server_logs",
+      "requires_app_closed": true,
       "label": "Remote server logs",
       "description": "Logs written by the remote server.",
       "rating": "safe",
@@ -158,6 +161,7 @@
     },
     {
       "id": "{id}.server_extensions",
+      "requires_app_closed": true,
       "label": "Superseded remote-server extension versions",
       "description": "Older extension versions installed by the remote server.",
       "rating": "caution",

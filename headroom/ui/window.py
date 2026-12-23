@@ -6,6 +6,7 @@ import shutil
 import threading
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from typing import Any
 
 from gi.repository import Adw, Gio, GLib, Gtk, Pango
 
@@ -13,14 +14,14 @@ from ..core import paths, planner, privileged, procs, registry, scanner, trash
 from ..core.config import Config
 from ..core.deleter import Deleter
 from ..core.log import CleanLog, latest_log, read_log
-from ..core.models import CleanPlan, CleanReport, ScanResult, total_size
+from ..core.models import CleanPlan, CleanReport, RunningSpec, ScanResult, total_size
 from ..i18n import _, ngettext
 from .category_view import CategoryPage
 from .confirm import ask, confirm_clean, running_guard
 from .largefiles_view import FinderPage
 from .overview import OverviewPage
 from .preview_dialog import PreviewDialog
-from .progress_view import ProgressView, ResultView
+from .progress_view import ProgressView, ResultView, trash_split
 from .util import Throttle, esc, fmt_size, icon_button, idle, show_error
 
 CATEGORY_INFO = {
@@ -49,12 +50,37 @@ FINDER_INFO = {"downloads": ("folder-download-symbolic", _("Downloads")),
                "junk": ("folder-templates-symbolic", _("Project Junk"))}
 
 
+TOAST_SETTLE_MS = 300   # libadwaita 1.1 crashes on a toast dismissed before its overlay has really shown it
+
+
+class WorkerBudget:
+    """At most *limit* workers run at once across scan, size, delete and subprocess jobs."""
+
+    def __init__(self, limit: int = 4):
+        self.limit = limit
+        self._sem = threading.BoundedSemaphore(limit)
+
+    def acquire(self, n: int = 1) -> int:
+        """Block for one slot, then take up to n-1 more that are free right now; returns the count."""
+        self._sem.acquire()
+        got = 1
+        while got < n and self._sem.acquire(blocking=False):
+            got += 1
+        return got
+
+    def release(self, n: int = 1) -> None:
+        for _i in range(n):
+            self._sem.release()
+
+
 class MainWindow(Adw.ApplicationWindow):
     def __init__(self, app: Adw.Application, config: Config):
         super().__init__(application=app, title=_("Headroom"))
         self.set_default_size(1150, 780)
         self.set_size_request(900, 600)
         self.config = config
+        # launch rule: the session dry-run state starts from the stored default
+        self.config.set("dry_run", bool(self.config["dry_run_default"]))
         self.registry: registry.Registry | None = None
         self.policy = paths.SafetyPolicy(user_excluded=list(config["excluded_paths"]))
         self.results: dict[str, ScanResult] = {}
@@ -63,18 +89,25 @@ class MainWindow(Adw.ApplicationWindow):
         self.selected: set[str] = set()
         self.seen_keys: set[str] = set()
         self.root_sizes: dict[str, int] = {}
+        self.root_values: dict[str, Any] = {}
         self.scanning = False
         self.cleaning = False
         self.scanned_once = False
         self.helper_available = privileged.helper_installed()
         # background work (scan, finders, clean); workers never touch GTK objects
         self.executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="headroom")
+        self.budget = WorkerBudget(4)  # the scan pool draws from it too: no nested pool beyond 4
         self.scan_cancel = threading.Event()
         self.clean_cancel = threading.Event()
         self.last_trashed: list[tuple[str, str]] = []
         self._return_page = "overview"
         self._skip_cleaners: set[str] = set()
 
+        self._toast_head: Adw.Toast | None = None
+        self._toast_settling = False
+        self._toast_live = False       # the overlay has had TOAST_SETTLE_MS to show the head toast
+        self._toast_dismiss_asked = False
+        self._toast_pending: list[Adw.Toast] = []
         self.toasts = Adw.ToastOverlay()
         self.set_content(self.toasts)
         outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
@@ -233,6 +266,7 @@ class MainWindow(Adw.ApplicationWindow):
     def show_page(self, key: str) -> None:
         if self.cleaning:
             return
+        self._dismiss_toasts()  # a toast must not cover the new page's action row
         self.content.set_visible_child_name(key)
         row = self.sidebar_rows.get(key)
         if row is not None and self.sidebar.get_selected_row() is not row:
@@ -269,7 +303,8 @@ class MainWindow(Adw.ApplicationWindow):
 
     def select_all_safe(self) -> None:
         keys = [k for k, r in self.results.items()
-                if r.rating == "safe" and r.selectable and not self.running.get(r.cleaner.id)]
+                if r.rating == "safe" and r.selectable and not self.running.get(r.cleaner.id)
+                and not r.running_now]
         self.set_selected(keys, True)
         self.toast(ngettext("{n} Safe item selected", "{n} Safe items selected", len(keys)).format(n=len(keys)))
 
@@ -293,22 +328,32 @@ class MainWindow(Adw.ApplicationWindow):
         for cat, page in self.pages.items():
             total = page.total
             self.sidebar_sizes[cat].set_label(fmt_size(total) if total else "")
+        grand = sum(p.total for p in self.pages.values())
+        self.sidebar_sizes["overview"].set_label(fmt_size(grand) if self.scanned_once and grand else "")
+
+    def set_sidebar_size(self, key: str, size: int) -> None:
+        """Size shown on a finder's sidebar row once its search has results."""
+        self.sidebar_sizes[key].set_label(fmt_size(size) if size else "")
 
     def _on_dry_toggled(self, btn: Gtk.ToggleButton) -> None:
         self.config.set("dry_run", btn.get_active())
         self._save_config()
         self.dry_pill.set_visible(btn.get_active())
+        self._dismiss_toasts()  # a toast about the other mode would now be wrong
         self.update_totals()
 
     # -------------------------------------------------------------------- scan
-    def submit(self, fn: Callable[[], None]) -> None:
+    def submit(self, fn: Callable[[], None], budgeted: bool = True) -> None:
         def wrapped():
+            slots = self.budget.acquire() if budgeted else 0
             try:
                 fn()
             except Exception as exc:  # never lose a worker error silently
                 import traceback
                 traceback.print_exc()
                 idle(show_error, self, _("Unexpected error"), str(exc))
+            finally:
+                self.budget.release(slots)
         self.executor.submit(wrapped)
 
     def start_scan(self) -> None:
@@ -324,15 +369,17 @@ class MainWindow(Adw.ApplicationWindow):
         cancel = self.scan_cancel
         config = dict(self.config)
         root_sizes = dict(self.root_sizes)
+        root_values = dict(self.root_values)
         helper = self.helper_available
         throttle = Throttle()
 
         def work():
             policy = paths.SafetyPolicy(user_excluded=list(config["excluded_paths"]))
-            reg = registry.load_registry(policy=policy)
+            reg = registry.load_registry(policy=policy, resolve_tools=True)
             idle(self._on_registry, reg)
             ctx = scanner.ScanContext(policy=reg.policy, config=config, cancel=cancel,
-                                      helper_available=helper, root_sizes=root_sizes)
+                                      helper_available=helper, root_sizes=root_sizes,
+                                      root_values=root_values)
 
             def on_cleaner(c, results, running):
                 idle(self._on_cleaner, c, results, running)
@@ -340,7 +387,13 @@ class MainWindow(Adw.ApplicationWindow):
             def progress(label, n, total):
                 if throttle.ready(n == total):
                     idle(self._on_scan_progress, label, n, total)
-            scanner.scan(reg, ctx, on_cleaner=on_cleaner, progress=progress, max_workers=3)
+            # this coordinator already holds one budget slot (submitted budgeted); the pool takes
+            # up to 3 more, so coordinator + pool never exceed the 4-worker budget
+            workers = self.budget.acquire(3)
+            try:
+                scanner.scan(reg, ctx, on_cleaner=on_cleaner, progress=progress, max_workers=workers)
+            finally:
+                self.budget.release(workers)
             idle(self._on_scan_done, cancel.is_set())
         self.submit(work)
 
@@ -369,7 +422,8 @@ class MainWindow(Adw.ApplicationWindow):
             if r.key not in self.seen_keys:
                 self.seen_keys.add(r.key)
                 # pre-select only Safe items whose app is not running
-                if r.rating == "safe" and r.selectable and not running and r.size_known:
+                if (r.rating == "safe" and r.selectable and not running and not r.running_now
+                        and r.size_known):
                     self.selected.add(r.key)
             if not r.selectable:
                 self.selected.discard(r.key)
@@ -408,27 +462,37 @@ class MainWindow(Adw.ApplicationWindow):
 
         def work():
             try:
-                sizes = privileged.scan_sizes()
+                sizes, values = privileged.scan_all()
             except privileged.HelperError as exc:
                 idle(self.toast, str(exc))
                 return
-            idle(self._on_root_sizes, sizes)
+            idle(self._on_root_sizes, sizes, values)
         self.submit(work)
 
-    def _on_root_sizes(self, sizes: dict[str, int]) -> None:
+    def _on_root_sizes(self, sizes: dict[str, int], values: dict[str, Any]) -> None:
         self.root_sizes = sizes
+        self.root_values = values
         self.toast(_("System items measured"))
         self.start_scan()
 
     # ----------------------------------------------------------- guard & plan
     def _guard(self, results: list[ScanResult], then: Callable[[set[str]], None]) -> None:
         """Running-app guard: Retry / Skip / Cancel. Never kills processes."""
-        need = {r.cleaner.id: r.cleaner for r in results if r.option.requires_app_closed}
+        # key -> (label, spec): a cleaner id, or a row key for rows with their own spec
+        need: dict[str, tuple[str, RunningSpec]] = {}
+        for r in results:
+            if not r.requires_app_closed:
+                continue
+            if r.running is not None:
+                need[r.key] = (r.label, r.running)
+            else:
+                need.setdefault(r.cleaner.id, (r.cleaner.label, r.cleaner.running))
         if not need:
             then(set())
             return
         proc_list = list(procs.iter_procs())  # is_running filters by user per cleaner
-        running = [c for c in need.values() if procs.is_running(c.running, procs=proc_list)]
+        running = [(k, label) for k, (label, spec) in need.items()
+                   if procs.is_running(spec, procs=proc_list)]
         if not running:
             then(set())
             return
@@ -437,18 +501,21 @@ class MainWindow(Adw.ApplicationWindow):
             if choice == "retry":
                 self._guard(results, then)
             elif choice == "skip":
-                then({c.id for c in running})
-        running_guard(self, [c.label for c in running], on_result)
+                then({k for k, _label in running})
+        running_guard(self, [label for _k, label in running], on_result)
 
-    def _build_plan(self, skip: set[str]) -> CleanPlan:
+    def _build_plan(self, skip: set[str], *, with_excludes: bool = True) -> CleanPlan:
+        """Plan of the selection; the Preview builds it without the saved exclusions so unticked rows stay listed."""
         return planner.build_plan(self.selected_results(), dry_run=bool(self.config["dry_run"]),
-                                  excludes=self.config["preview_excludes"], skip_cleaners=skip)
+                                  excludes=self.config["preview_excludes"] if with_excludes else (),
+                                  skip_cleaners=skip,
+                                  user_file_method=self.config["user_file_method"])
 
     def on_preview(self) -> None:
         sel = self.selected_results()
 
         def go(skip: set[str]) -> None:
-            plan = self._build_plan(skip)
+            plan = self._build_plan(skip, with_excludes=False)
             if not plan.items:
                 self.toast(_("Nothing to preview"))
                 return
@@ -458,9 +525,13 @@ class MainWindow(Adw.ApplicationWindow):
                 self._save_config()
 
             self._preview = PreviewDialog(self, plan, set(self.config["preview_excludes"]), closed,
-                                          on_clean=lambda: self._confirm_and_clean(skip))
+                                          on_clean=self._clean_from_preview)
             self._preview.present()
         self._guard(sel, go)
+
+    def _clean_from_preview(self) -> None:
+        """Clean pressed inside Preview: the running-app guard runs again (an app may have started)."""
+        self._guard(self.selected_results(), self._confirm_and_clean)
 
     def on_clean(self) -> None:
         self._guard(self.selected_results(), self._confirm_and_clean)
@@ -470,11 +541,13 @@ class MainWindow(Adw.ApplicationWindow):
         if not plan.items:
             self.toast(_("Nothing to clean"))
             return
+        self._dismiss_toasts()  # an old toast (e.g. "Dry run: ...") must not sit over the confirmation
         confirm_clean(self, plan, lambda: self.clean_plan(plan, rescan=True))
 
     # ------------------------------------------------------------------- clean
     def clean_plan(self, plan: CleanPlan, policy: paths.SafetyPolicy | None = None,
-                   after: Callable[[CleanReport], None] | None = None, rescan: bool = False) -> None:
+                   after: Callable[[CleanReport], None] | None = None, rescan: bool = False,
+                   permanent: bool = False) -> None:
         """Run an already-confirmed plan on a worker and show progress."""
         if self.cleaning or self.scanning:
             self.toast(_("Wait for the current scan to finish"))
@@ -487,10 +560,12 @@ class MainWindow(Adw.ApplicationWindow):
         self.content.set_visible_child_name("progress")
         self.update_totals()
         use_policy = policy or self.policy
+        allow = permanent or self.config["user_file_method"] == "delete"
 
         def work():
             log = CleanLog()
             d = Deleter(use_policy, dry_run=plan.dry_run, log=log, cancel=self.clean_cancel,
+                        allow_permanent=allow,
                         progress=lambda done, total, cur: idle(self.progress.progress, done, total, cur))
             try:
                 report = d.run(plan, on_item=lambda r: idle(self.progress.add_result, r))
@@ -502,12 +577,14 @@ class MainWindow(Adw.ApplicationWindow):
     def _on_clean_done(self, report: CleanReport, plan: CleanPlan, after, rescan: bool, policy) -> None:
         self.cleaning = False
         self.sidebar.set_sensitive(True)
-        self.result_view.show(report)
+        self._dismiss_toasts()
+        self.result_view.show(report, plan)
         self.content.set_visible_child_name("result")
         self.overview.refresh_disks()
         if report.trashed:
             self.last_trashed = list(report.trashed)
         self._last_report = report
+        self._last_plan = plan
         if after:
             after(report)
         if report.trash_failed and not report.dry_run:
@@ -529,7 +606,8 @@ class MainWindow(Adw.ApplicationWindow):
             res = ScanResult(key="trash-fallback", option=opt, cleaner=c, label=c.label, size=size)
             for e in entries:
                 e.action = "delete"
-            self.clean_plan(CleanPlan([PlanItem(res, entries, [], [])], dry_run=False), policy, after)
+            self.clean_plan(CleanPlan([PlanItem(res, entries, [], [])], dry_run=False), policy, after,
+                            permanent=True)
         ask(self, ngettext("{n} item could not be moved to the Trash",
                            "{n} items could not be moved to the Trash", len(entries)).format(n=len(entries)),
             _("This happens on some removable drives. Delete {size} permanently instead?").format(
@@ -541,11 +619,14 @@ class MainWindow(Adw.ApplicationWindow):
         if reg is None:
             return
         config = dict(self.config)
+        root_sizes = dict(self.root_sizes)
+        root_values = dict(self.root_values)
         helper = self.helper_available
 
         def work():
             ctx = scanner.ScanContext(policy=reg.policy, config=config, helper_available=helper,
-                                      known_dirs=reg.known_static_dirs())
+                                      known_dirs=reg.known_static_dirs(), root_sizes=root_sizes,
+                                      root_values=root_values)
             run = scanner.running_map(reg)
             for c in reg.cleaners:
                 if c.id not in cleaner_ids:
@@ -568,12 +649,19 @@ class MainWindow(Adw.ApplicationWindow):
         if report.dry_run:
             self.toast(_("Dry run: would free {size}").format(size=fmt_size(report.freed)))
         elif report.trashed:
-            toast = Adw.Toast(title=esc(ngettext("Moved {n} item to Trash", "Moved {n} items to Trash",
-                                                 len(report.trashed)).format(n=len(report.trashed))))
+            trashed_size, deleted_size, _whole = trash_split(report, getattr(self, "_last_plan", None))
+            n = len(report.trashed)
+            if deleted_size == 0:
+                title = ngettext("Moved {n} item to Trash", "Moved {n} items to Trash", n).format(n=n)
+            else:
+                title = ngettext("Freed {size}: {n} item moved to Trash, the rest deleted permanently",
+                                 "Freed {size}: {n} items moved to Trash, the rest deleted permanently",
+                                 n).format(size=fmt_size(report.freed), n=n)
+            toast = Adw.Toast(title=esc(title))
             toast.set_button_label(_("Undo"))
             toast.set_action_name("win.undo-trash")
             toast.set_timeout(10)
-            self.toasts.add_toast(toast)
+            self._add_toast(toast)
         else:
             self.toast(_("Freed {size} — permanent deletions cannot be undone").format(
                 size=fmt_size(report.freed)))
@@ -597,7 +685,59 @@ class MainWindow(Adw.ApplicationWindow):
 
     # -------------------------------------------------------------------- misc
     def toast(self, text: str) -> None:
-        self.toasts.add_toast(Adw.Toast(title=esc(text)))
+        self._add_toast(Adw.Toast(title=esc(text)))
+
+    def _add_toast(self, toast: Adw.Toast) -> None:
+        """Show *toast*, or hold it until the visible one is gone.
+
+        libadwaita 1.1 crashes when a toast that was queued behind another is dismissed before it
+        was ever shown, so at most one toast is ever handed to the overlay.
+        """
+        if self._toast_head is None and not self._toast_settling:
+            self._show_toast(toast)
+        else:
+            self._toast_pending.append(toast)
+
+    def _show_toast(self, toast: Adw.Toast) -> None:
+        self._toast_head = toast
+        self._toast_live = False
+        self._toast_dismiss_asked = False
+        toast.connect("dismissed", self._on_toast_dismissed)
+        self.toasts.add_toast(toast)
+        GLib.timeout_add(TOAST_SETTLE_MS, self._toast_shown, toast)
+
+    def _toast_shown(self, toast: Adw.Toast) -> bool:
+        if toast is self._toast_head:
+            self._toast_live = True
+            if self._toast_dismiss_asked:
+                toast.dismiss()
+        return False
+
+    def _on_toast_dismissed(self, _toast: Adw.Toast) -> None:
+        self._toast_head = None
+        self._toast_live = False
+        # the overlay still holds the old toast until the loop turns (libadwaita 1.1): a toast handed
+        # over now would sit queued behind it, and dismissing it there crashes
+        self._toast_settling = True
+        GLib.idle_add(self._promote_toast)
+
+    def _promote_toast(self) -> bool:
+        self._toast_settling = False
+        if self._toast_head is None and self._toast_pending:
+            self._show_toast(self._toast_pending.pop(0))
+        return False
+
+    def live_toasts(self) -> list[Adw.Toast]:
+        return ([self._toast_head] if self._toast_head is not None else []) + self._toast_pending
+
+    def _dismiss_toasts(self) -> None:
+        self._toast_pending.clear()
+        if self._toast_head is None:
+            return
+        if self._toast_live:
+            self._toast_head.dismiss()
+        else:
+            self._toast_dismiss_asked = True   # dismissing before the overlay has it is a CRITICAL / crash
 
     def _save_config(self) -> None:
         try:
@@ -615,10 +755,11 @@ class MainWindow(Adw.ApplicationWindow):
             show_error(self, _("Could not start {app}").format(app=argv[0]), exc.message)
 
     def on_preferences_changed(self) -> None:
-        self.dry_toggle.set_active(bool(self.config["dry_run"]))
         self.policy.user_excluded = list(self.config["excluded_paths"])
         self.policy.invalidate()
         self.refresh_visibility()
+        for fp in self.finders.values():
+            fp.refresh_description()
 
     def view_log(self, path: str | None) -> None:
         path = path or latest_log()

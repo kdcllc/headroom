@@ -11,6 +11,8 @@ import os
 import stat
 from dataclasses import dataclass, field
 
+from ..i18n import N_, _
+
 GLOB_CHARS = set("*?[")
 
 
@@ -166,6 +168,36 @@ HOME_ALLOW_ROOTS = [
     ".xsession-errors.old",
 ]
 
+# Relative to $HOME. A ``**`` glob is accepted only when its static prefix lies in one of
+# these: the ``.cache`` family and the developer package/download caches.
+CACHE_ROOTS = [
+    ".cache",
+    ".npm",
+    ".yarn/berry/cache",
+    ".nvm/.cache",
+    "go/pkg/mod",
+    ".cargo/registry",
+    ".cargo/git",
+    ".gradle/caches",
+    ".m2/repository",
+    ".nuget/packages",
+    ".bundle/cache",
+    ".android/cache",
+    ".local/share/pnpm",
+    ".local/share/NuGet",
+    "anaconda3/pkgs",
+    "miniconda3/pkgs",
+    "miniforge3/pkgs",
+    "mambaforge/pkgs",
+    ".conda/pkgs",
+]
+
+
+def in_cache_root(prefix: str, home_dir: str) -> bool:
+    """True if *prefix* is at or below a recognised cache root of *home_dir*."""
+    return any(is_within(prefix, os.path.join(home_dir, r)) for r in CACHE_ROOTS)
+
+
 # Files directly in $HOME matching these patterns are allowed (regular files only).
 HOME_FILE_PATTERNS = ["core", "core.*"]
 
@@ -190,6 +222,7 @@ HOME_DENY = [
     "Desktop",
     ".config/headroom",
     ".local/state/headroom",
+    ".cache/pypoetry/virtualenvs",  # project environments: removed with `poetry env remove`
 ]
 
 # Glob patterns relative to $HOME (fnmatch: '*' also matches '/').
@@ -226,7 +259,11 @@ SYSTEM_DENY = [
 @dataclass
 class Verdict:
     ok: bool
-    reason: str = ""
+    reason: str = ""   # English (it is also logged); show ``text`` to the user
+
+    @property
+    def text(self) -> str:
+        return _(self.reason) if self.reason else ""
 
     def __bool__(self) -> bool:
         return self.ok
@@ -344,13 +381,13 @@ class SafetyPolicy:
         point, inside an allow root, not the allow root itself.
         """
         if not candidate or not os.path.isabs(candidate):
-            return Verdict(False, "not an absolute path")
+            return Verdict(False, N_("not an absolute path"))
         cand = os.path.normpath(candidate)
         if self.is_denied(cand):
-            return Verdict(False, "protected path (deny-list)")
+            return Verdict(False, N_("protected path (deny-list)"))
         try:
             if os.path.ismount(cand):
-                return Verdict(False, "mount point")
+                return Verdict(False, N_("mount point"))
         except OSError:
             pass
         allow = roots if roots is not None else self.allow_roots()
@@ -358,14 +395,14 @@ class SafetyPolicy:
         if root is None:
             if self._home_file_allowed(cand):
                 return Verdict(True)
-            return Verdict(False, "outside the allowed cleaning roots")
+            return Verdict(False, N_("outside the allowed cleaning roots"))
         if resolved_candidate(cand) == root:
             try:
                 st = os.lstat(cand)
             except OSError:
-                return Verdict(False, "vanished")
+                return Verdict(False, N_("vanished"))
             if stat.S_ISDIR(st.st_mode):
-                return Verdict(False, "refusing to remove an allow-list root itself")
+                return Verdict(False, N_("refusing to remove an allow-list root itself"))
         return Verdict(True)
 
     def _home_file_allowed(self, cand: str) -> bool:

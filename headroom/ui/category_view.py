@@ -17,7 +17,7 @@ if TYPE_CHECKING:
 
 def describe_location(r: ScanResult, limit: int = 2) -> str:
     """Short location summary for a row subtitle (plain text)."""
-    if r.detail and r.option.split:
+    if r.detail and (r.option.split or r.option.id in ("snap.retain", "timeshift.info")):
         return r.detail
     if r.commands:
         return " ".join(r.commands[0])
@@ -72,8 +72,10 @@ def info_text(r: ScanResult) -> str:
         lines += ["", esc(_("{n} items, {files} files, {size} on disk ({apparent} apparent), newest {age}").format(
             n=len(r.entries), files=r.count, size=fmt_size(r.size),
             apparent=fmt_size(r.apparent), age=fmt_age(r.mtime)))]
-    if r.option.requires_app_closed:
+    if r.requires_app_closed or r.running_now:
         lines.append(esc(_("The application must be closed.")))
+    if r.running_now:
+        lines.append(esc(_("It is running now.")))
     return "\n".join(lines)
 
 

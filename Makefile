@@ -7,7 +7,7 @@ LIBEXEC   := /usr/libexec/headroom
 POLKIT    := /usr/share/polkit-1/actions
 
 .PHONY: run test test-ui lint venv deb deb-simple install-user uninstall-user install-helper \
-        uninstall-helper docs pot clean
+        uninstall-helper docs pot screenshots clean
 
 run:
 	$(PY) -m headroom
@@ -28,6 +28,10 @@ lint:
 	desktop-file-validate data/$(APP_ID).desktop
 	appstreamcli validate --no-net data/$(APP_ID).metainfo.xml
 
+# Site screenshots from a fictional demo machine (see scripts/screenshots.py); needs xvfb + imagemagick
+screenshots:
+	xvfb-run -a -s "-screen 0 1280x900x24" env GDK_BACKEND=x11 $(VENV)/bin/python -B scripts/screenshots.py --out site/screenshots
+
 docs:
 	$(PY) scripts/gen_cleaner_docs.py
 
@@ -41,9 +45,11 @@ deb-simple:
 	scripts/build-deb.sh dist
 
 pot:
-	mkdir -p po
-	xgettext --language=Python --keyword=_ --keyword=ngettext:1,2 --from-code=UTF-8 \
-	    --package-name=headroom -o po/headroom.pot $$(find headroom -name '*.py' | sort)
+	mkdir -p po build
+	$(PY) scripts/extract_json_strings.py > build/json-strings.py
+	xgettext --language=Python --keyword=_ --keyword=N_ --keyword=ngettext:1,2 --from-code=UTF-8 \
+	    --package-name=headroom -o po/headroom.pot $$(find headroom -name '*.py' | sort) \
+	    build/json-strings.py
 
 install-user:
 	install -d $(PREFIX)/lib/headroom $(PREFIX)/bin $(HOME)/.local/share/applications \

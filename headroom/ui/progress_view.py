@@ -6,11 +6,29 @@ from collections.abc import Callable
 
 from gi.repository import Adw, Gtk, Pango
 
-from ..core.models import CleanReport, ItemResult
+from ..core.models import CleanPlan, CleanReport, ItemResult
 from ..i18n import _
 from .util import clear_box, esc, fmt_size
 
 STATUS_ICON = {"ok": "✓", "dry-run": "✓", "partial": "⚠", "skipped": "⚠", "failed": "✗"}
+
+
+def trash_split(report: CleanReport, plan: CleanPlan | None) -> tuple[int, int, set[str]]:
+    """(bytes moved to the Trash, bytes deleted permanently, keys of items that were wholly trashed).
+
+    ItemResult has no action field, so the plan's entries are matched against report.trashed.
+    """
+    if plan is None or not report.trashed:
+        return 0, max(0, report.freed), set()
+    moved = {orig for orig, _dest in report.trashed}
+    size = 0
+    whole: set[str] = set()
+    for item in plan.items:
+        hit = [e for e in item.entries if e.path in moved]
+        size += sum(e.size for e in hit)
+        if hit and len(hit) == len(item.entries) and not item.commands and not item.root_actions:
+            whole.add(item.result.key)
+    return size, max(0, report.freed - size), whole
 
 
 class ProgressView(Gtk.Box):
@@ -98,8 +116,9 @@ class ResultView(Gtk.Box):
         box.append(buttons)
         self.page.set_child(box)
 
-    def show(self, report: CleanReport) -> None:
+    def show(self, report: CleanReport, plan: CleanPlan | None = None) -> None:
         self.report = report
+        trashed_size, deleted_size, whole = trash_split(report, plan)
         if report.dry_run:
             self.page.set_icon_name("system-run-symbolic")
             self.page.set_title(_("Would free {size}").format(size=fmt_size(report.freed)))
@@ -107,18 +126,29 @@ class ResultView(Gtk.Box):
         else:
             ok = all(i.status == "ok" for i in report.items)
             self.page.set_icon_name("emblem-ok-symbolic" if ok else "dialog-warning-symbolic")
-            self.page.set_title(_("Freed {size}").format(size=fmt_size(report.freed)))
-            desc = _("Sum of removed items: {items}. Free space change on disk: {delta}.").format(
-                items=fmt_size(report.freed), delta=fmt_size(report.statvfs_delta))
+            if report.trashed and deleted_size == 0:
+                self.page.set_title(_("Moved {size} to the Trash").format(size=fmt_size(trashed_size)))
+                desc = _("Nothing was deleted permanently: use Undo or restore the files from the Trash.")
+            else:
+                self.page.set_title(_("Freed {size}").format(size=fmt_size(report.freed)))
+                if report.trashed:
+                    desc = _("Moved {moved} to the Trash and permanently deleted {deleted}.").format(
+                        moved=fmt_size(trashed_size), deleted=fmt_size(deleted_size))
+                else:
+                    desc = _("Sum of removed items: {items}. Free space change on disk: {delta}.").format(
+                        items=fmt_size(report.freed), delta=fmt_size(report.statvfs_delta))
             if report.cancelled:
                 desc += " " + _("Cancelled before all items were processed.")
-            desc += " " + _("Permanent deletions cannot be undone.")
+            if deleted_size > 0:
+                desc += " " + _("Permanent deletions cannot be undone.")
             self.page.set_description(desc)
         clear_box(self.list)
         for r in report.items:
             row = Adw.ActionRow(title=esc(f"{STATUS_ICON.get(r.status, '?')}  {r.label}"))
             detail = {"ok": _("done"), "dry-run": _("simulated"), "partial": _("partly done"),
                       "failed": _("failed"), "skipped": _("skipped")}.get(r.status, r.status)
+            if r.key in whole and r.status == "ok":
+                detail = _("moved to Trash")
             if r.messages:
                 detail += " — " + "; ".join(r.messages[:3])
             row.set_subtitle(esc(detail))

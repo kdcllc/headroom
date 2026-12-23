@@ -12,13 +12,15 @@ import stat
 import subprocess
 from typing import Any
 
+from ..i18n import N_, MsgMixin
+
 HELPER_PATH = "/usr/libexec/headroom/headroom-helper"
 PKEXEC = "/usr/bin/pkexec"
 TIMEOUT = 3600
 
 
-class HelperError(Exception):
-    pass
+class HelperError(MsgMixin, Exception):
+    """``str()`` is translated; ``.english`` is the untranslated text (logs)."""
 
 
 class AuthCancelled(HelperError):
@@ -76,7 +78,7 @@ def _parse_lines(out: str) -> list[dict[str, Any]]:
 
 def _invoke(args: list[str], stdin: str | None) -> subprocess.CompletedProcess:
     if not helper_installed():
-        raise HelperError("system helper is not installed")
+        raise HelperError(N_("system helper is not installed"))
     env = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C", "LC_ALL": "C"}
     for k in ("DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "XAUTHORITY"):
         if k in os.environ:
@@ -85,11 +87,11 @@ def _invoke(args: list[str], stdin: str | None) -> subprocess.CompletedProcess:
         cp = subprocess.run([PKEXEC, HELPER_PATH, *args], input=stdin, capture_output=True,
                             text=True, timeout=TIMEOUT, shell=False, env=env, check=False)
     except subprocess.TimeoutExpired as exc:
-        raise HelperError("system helper timed out") from exc
+        raise HelperError(N_("system helper timed out")) from exc
     if cp.returncode == 126:
-        raise AuthCancelled("authentication was cancelled")
+        raise AuthCancelled(N_("authentication was cancelled"))
     if cp.returncode == 127:
-        raise AuthCancelled("not authorized")
+        raise AuthCancelled(N_("not authorized"))
     return cp
 
 
@@ -98,15 +100,26 @@ def run_plan(actions: list[dict[str, Any]]) -> list[dict[str, Any]]:
     cp = _invoke(["--plan-stdin"], build_plan(actions))
     lines = _parse_lines(cp.stdout)
     if cp.returncode not in (0, 1) and not lines:
-        raise HelperError(f"helper failed ({cp.returncode}): {cp.stderr.strip()[-300:]}")
+        raise HelperError(N_("helper failed ({code}): {detail}"), code=cp.returncode,
+                          detail=cp.stderr.strip()[-300:])
     return lines
+
+
+def scan_all() -> tuple[dict[str, int], dict[str, Any]]:
+    """One helper ``--scan``: (sizes of root-only items, non-size values by id)."""
+    cp = _invoke(["--scan"], None)
+    sizes: dict[str, int] = {}
+    values: dict[str, Any] = {}
+    for line in _parse_lines(cp.stdout):
+        if "id" not in line:
+            continue
+        if isinstance(line.get("size_bytes"), int):
+            sizes[line["id"]] = line["size_bytes"]
+        elif "value" in line:
+            values[line["id"]] = line["value"]
+    return sizes, values
 
 
 def scan_sizes() -> dict[str, int]:
     """Sizes of root-only items (helper ``--scan``)."""
-    cp = _invoke(["--scan"], None)
-    out = {}
-    for line in _parse_lines(cp.stdout):
-        if "id" in line and isinstance(line.get("size_bytes"), int):
-            out[line["id"]] = line["size_bytes"]
-    return out
+    return scan_all()[0]

@@ -25,7 +25,23 @@ class PreviewItem(GObject.Object):
         self.included = included
 
 
+class PreviewGroup(GObject.Object):
+    """Collapsible group header: one option, its rows are the children."""
+    __gtype_name__ = "HeadroomPreviewGroup"
+
+    def __init__(self, label: str, items: list[PreviewItem], query_filter: Gtk.Filter):
+        super().__init__()
+        self.label = label
+        self.items = items
+        self.size = sum(i.row.size for i in items)
+        children = Gio.ListStore(item_type=PreviewItem)
+        for i in items:
+            children.append(i)
+        self.children = Gtk.FilterListModel(model=children, filter=query_filter)
+
+
 def _label_factory(get_text: Callable[[PreviewItem], str], *, mono: bool = False, xalign: float = 0,
+                   group_text: Callable[[PreviewGroup], str] | None = None,
                    ellipsize: Pango.EllipsizeMode = Pango.EllipsizeMode.END) -> Gtk.SignalListItemFactory:
     f = Gtk.SignalListItemFactory()
 
@@ -36,19 +52,19 @@ def _label_factory(get_text: Callable[[PreviewItem], str], *, mono: bool = False
         li.set_child(lbl)
 
     def bind(_f, li):
-        item = li.get_item()
-        text = get_text(item)
+        item = li.get_item().get_item()
         lbl = li.get_child()
+        if isinstance(item, PreviewGroup):
+            lbl.set_label(group_text(item) if group_text else "")
+            lbl.set_tooltip_text(None)
+            return
+        text = get_text(item)
         lbl.set_label(text)
         lbl.set_tooltip_text(text if mono else None)
 
     f.connect("setup", setup)
     f.connect("bind", bind)
     return f
-
-
-def _cmp(a, b) -> int:
-    return (a > b) - (a < b)
 
 
 class PreviewDialog(Gtk.Window):
@@ -90,17 +106,31 @@ class PreviewDialog(Gtk.Window):
         rows = planner.preview_rows(plan)
         rows.sort(key=lambda r: (r.group, -r.size))
         self.total_rows = len(rows)
-        shown, hidden = rows[:LIMIT], rows[LIMIT:]
+        # rows past the limit stay unlisted (but are still cleaned) unless the user unticked them:
+        # an excluded row must stay visible so the exclusion can be undone
+        shown = rows[:LIMIT] + [r for r in rows[LIMIT:] if r.path in self.excluded]
+        shown.sort(key=lambda r: (r.group, -r.size))
+        shown_ids = {id(r) for r in shown}
+        hidden = [r for r in rows if id(r) not in shown_ids]
+        self.hidden_size = sum(r.size for r in hidden if r.kind not in ("command", "root"))
         self.store = Gio.ListStore(item_type=PreviewItem)
         for r in shown:
-            self.store.append(PreviewItem(r, r.path not in self.excluded))
+            toggleable = r.kind not in ("command", "root")
+            self.store.append(PreviewItem(r, not (toggleable and r.path in self.excluded)))
 
         self.filter = Gtk.CustomFilter.new(self._match, None)
-        filtered = Gtk.FilterListModel(model=self.store, filter=self.filter)
-        self.sorted = Gtk.SortListModel(model=filtered)
-        self.view = Gtk.ColumnView(model=Gtk.NoSelection(model=self.sorted), show_row_separators=True)
+        # rows grouped by option (rows are already sorted by group, then size)
+        self.groups = Gio.ListStore(item_type=PreviewGroup)
+        by_group: dict[str, list[PreviewItem]] = {}
+        for it in self.store:
+            by_group.setdefault(it.row.group, []).append(it)
+        for label, items in by_group.items():
+            self.groups.append(PreviewGroup(label, items, self.filter))
+        self.tree = Gtk.TreeListModel.new(
+            self.groups, False, True,
+            lambda obj: obj.children if isinstance(obj, PreviewGroup) else None)
+        self.view = Gtk.ColumnView(model=Gtk.NoSelection(model=self.tree), show_row_separators=True)
         self.view.add_css_class("data-table")
-        self.sorted.set_sorter(self.view.get_sorter())
         self._add_columns()
         scroller = Gtk.ScrolledWindow(vexpand=True)
         scroller.set_child(self.view)
@@ -121,13 +151,34 @@ class PreviewDialog(Gtk.Window):
         f = Gtk.SignalListItemFactory()
 
         def setup(_f, li):
+            box = Gtk.Box(spacing=6)
             cb = Gtk.CheckButton()
             cb.update_property([Gtk.AccessibleProperty.LABEL], [_("Include")])
-            li.set_child(cb)
+            box.append(cb)
+            box.append(Gtk.Label(xalign=0, ellipsize=Pango.EllipsizeMode.END, hexpand=True))
+            expander = Gtk.TreeExpander()
+            expander.set_child(box)
+            li.set_child(expander)
 
         def bind(_f, li):
-            cb = li.get_child()
-            item = li.get_item()
+            row = li.get_item()
+            expander = li.get_child()
+            expander.set_list_row(row)
+            cb, lbl = expander.get_child().get_first_child(), expander.get_child().get_last_child()
+            item = row.get_item()
+            if isinstance(item, PreviewGroup):
+                cb.set_visible(False)
+                lbl.set_visible(True)
+                # the header shows its whole label (wrapped); the size sits in the Size column
+                lbl.set_label(item.label)
+                lbl.set_ellipsize(Pango.EllipsizeMode.NONE)
+                lbl.set_wrap(True)
+                lbl.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+                lbl.set_tooltip_text(item.label)
+                lbl.add_css_class("heading")
+                return
+            lbl.set_visible(False)
+            cb.set_visible(True)
             cb.set_active(item.included)
             exclusive = item.row.kind in ("command", "root")
             cb.set_sensitive(not exclusive)
@@ -135,31 +186,37 @@ class PreviewDialog(Gtk.Window):
             cb._handler = cb.connect("toggled", self._on_toggle, item)
 
         def unbind(_f, li):
-            cb = li.get_child()
+            cb = li.get_child().get_child().get_first_child()
             if getattr(cb, "_handler", None):
                 cb.disconnect(cb._handler)
                 cb._handler = None
+            lbl = li.get_child().get_child().get_last_child()
+            lbl.remove_css_class("heading")
+            lbl.set_wrap(False)
+            lbl.set_ellipsize(Pango.EllipsizeMode.END)
 
         f.connect("setup", setup)
         f.connect("bind", bind)
         f.connect("unbind", unbind)
-        self.view.append_column(Gtk.ColumnViewColumn(title="", factory=f))
+        first = Gtk.ColumnViewColumn(title=_("Item"), factory=f)
+        first.set_fixed_width(320)
+        first.set_resizable(True)
+        self.view.append_column(first)
 
-        def col(title, getter, key, *, expand=False, mono=False, xalign=0.0, width=None):
+        def col(title, getter, key, *, expand=False, mono=False, xalign=0.0, width=None, group_text=None):
             c = Gtk.ColumnViewColumn(title=title, factory=_label_factory(
-                getter, mono=mono, xalign=xalign,
+                getter, mono=mono, xalign=xalign, group_text=group_text,
                 ellipsize=Pango.EllipsizeMode.MIDDLE if mono else Pango.EllipsizeMode.END))
             c.set_expand(expand)
             c.set_resizable(True)
             if width:
                 c.set_fixed_width(width)
-            c.set_sorter(Gtk.CustomSorter.new(lambda a, b, _d: _cmp(key(a), key(b)), None))
             self.view.append_column(c)
             return c
 
-        col(_("Item"), lambda i: i.row.group, lambda i: i.row.group, width=240)
         col(_("Path or command"), lambda i: i.row.path, lambda i: i.row.path, expand=True, mono=True)
-        col(_("Size"), lambda i: fmt_size(i.row.size), lambda i: i.row.size, xalign=1)
+        col(_("Size"), lambda i: fmt_size(i.row.size), lambda i: i.row.size, xalign=1,
+        group_text=lambda g: fmt_size(g.size))
         col(_("Type"), lambda i: i.row.kind, lambda i: i.row.kind)
         col(_("Modified"), lambda i: time.strftime("%Y-%m-%d", time.localtime(i.row.mtime)) if i.row.mtime else "—",
             lambda i: i.row.mtime)
@@ -187,6 +244,7 @@ class PreviewDialog(Gtk.Window):
         excl = [it for it in self.store if not it.included]
         size = sum(it.row.size for it in self.store if it.included and it.row.kind not in ("command", "root"))
         size += sum(i.result.size for i in self.plan.items if not i.entries)
+        size += self.hidden_size
         self.summary.set_label(_("{n} rows · {size} · {x} excluded").format(
             n=self.total_rows, size=fmt_size(size), x=len(excl)))
 

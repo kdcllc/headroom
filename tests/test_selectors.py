@@ -3,6 +3,7 @@ import os
 import time
 
 from headroom.core import selectors
+from headroom.core.models import CleanerDef
 from headroom.core.selectors import SelectorEnv
 
 from .conftest import write
@@ -117,3 +118,57 @@ def test_hf_labels(tmp_path):
     got = selectors.sel_hf_models([str(tmp_path / "models--org--name"), str(tmp_path / "version.txt")],
                                   {}, SelectorEnv())
     assert got == [(str(tmp_path / "models--org--name"), "model: org/name")]
+
+
+def _maven_repo(home):
+    repo = home / ".m2/repository"
+    for g, art in (("org/apache/maven", "core"), ("org/apache/maven", "model"),
+                   ("org/apache/maven/plugins", "clean"), ("org/apache/maven/plugins", "jar"),
+                   ("org/a", "core"), ("org/b", "core")):
+        write(repo / g / art / "1.0" / f"{art}-1.0.pom", b"x" * 9000)
+        write(repo / g / art / "1.0" / f"{art}-1.0.jar", b"x" * 9000)
+        write(repo / g / art / "maven-metadata-central.xml", "<metadata/>")
+    write(repo / "org/apache/maven/plugins/maven-metadata-central.xml", "<metadata/>")
+    return repo
+
+
+def test_maven_artifacts_selector(home):
+    repo = _maven_repo(home)
+    out = selectors.SELECTORS["maven_artifacts"]([str(repo / "org")], {}, SelectorEnv())
+    got = {os.path.relpath(p, repo): label for p, label in out}
+    assert got == {
+        "org/apache/maven/core": "org.apache.maven", "org/apache/maven/model": "org.apache.maven",
+        "org/apache/maven/plugins/clean": "org.apache.maven.plugins",
+        "org/apache/maven/plugins/jar": "org.apache.maven.plugins",
+        "org/a/core": "org.a", "org/b/core": "org.b"}
+    # metadata-only directories (groupId level) are never artifacts
+    assert str(repo / "org/apache/maven/plugins") not in [p for p, _ in out]
+
+
+def test_maven_rows_per_group_never_cross_delete(home):
+    from headroom.core.models import Option, Target
+    from headroom.core.paths import SafetyPolicy
+    from headroom.core.scanner import ScanContext, scan_option
+    repo = _maven_repo(home)
+    pol = SafetyPolicy()
+    pol.register_app_root(str(repo))
+    opt = Option(id="maven.repository", label="M", description="", rating="caution", split=True,
+                 group_by="label", targets=[Target("contents", str(repo), selector="maven_artifacts")])
+    cl = CleanerDef(id="maven", label="M", category="Developer Caches", options=[opt])
+    rows = scan_option(opt, cl, ScanContext(policy=pol))
+    by = {r.key: sorted(os.path.relpath(e.path, repo) for e in r.entries) for r in rows}
+    assert by == {
+        "maven.repository:org.apache.maven": ["org/apache/maven/core", "org/apache/maven/model"],
+        "maven.repository:org.apache.maven.plugins": ["org/apache/maven/plugins/clean",
+                                                       "org/apache/maven/plugins/jar"],
+        "maven.repository:org.a": ["org/a/core"], "maven.repository:org.b": ["org/b/core"]}
+    assert len({r.key: r for r in rows}) == len(rows)
+    assert all(e.path.startswith(str(repo) + "/") for r in rows for e in r.entries)
+    assert all(r.size > 0 for r in rows)
+
+
+def test_maven_description_says_one_row_per_group():
+    from headroom.core.registry import default_data_dir, load_registry
+    reg = load_registry(default_data_dir(), custom_dir="", discover=False, strict=True)
+    opt = reg.option("maven.repository")
+    assert "one row per groupId" in opt.description and opt.group_by == "label"

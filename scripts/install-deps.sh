@@ -9,4 +9,5 @@ if [ "${1:-}" = "--dev" ]; then
         appstream imagemagick
     echo "Optional: pipx install ruff   (or: uv tool install ruff)"
 fi
-python3 -c "import gi; gi.require_version('Gtk','4.0'); gi.require_version('Adw','1'); from gi.repository import Gtk, Adw; print('GTK', Gtk.get_major_version(), Gtk.get_minor_version(), '/ Adw', Adw.get_major_version(), Adw.get_minor_version())"
+# Verify the toolkit; expected output on Ubuntu 22.04: 4 6 1 1
+python3 -c "import gi; gi.require_version('Gtk','4.0'); gi.require_version('Adw','1'); from gi.repository import Gtk, Adw; print(Gtk.get_major_version(), Gtk.get_minor_version(), Adw.get_major_version(), Adw.get_minor_version())"

@@ -6,33 +6,49 @@ import csv
 import io
 import os
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
-from .models import CleanPlan, PlanItem, ScanResult
+from . import paths
+from .models import CleanPlan, Entry, PlanItem, ScanResult
 
 PREVIEW_LIMIT = 5000
 
 
+def is_user_content(r: ScanResult, e: Entry) -> bool:
+    """Entries of the finder pages (Downloads, large files, project junk) or under Downloads."""
+    if r.cleaner.category == "Finder":
+        return True
+    dl = paths.downloads_dir()
+    return e.path == dl or e.path.startswith(dl.rstrip("/") + "/")
+
+
 def build_plan(results: Iterable[ScanResult], *, dry_run: bool,
-               excludes: Iterable[str] = (), skip_cleaners: Iterable[str] = ()) -> CleanPlan:
+               excludes: Iterable[str] = (), skip_cleaners: Iterable[str] = (),
+               user_file_method: str = "trash", permanent: bool = False) -> CleanPlan:
     """Plan for the given (selected) results.
 
     *excludes*: paths the user unticked in the preview. *skip_cleaners*:
-    cleaner ids whose app is running and the user chose "Skip".
+    cleaner ids (or row keys of rows with their own app spec) whose app is
+    running and the user chose "Skip". User-content entries are trashed unless
+    *permanent* (an explicit, confirmed per-action delete) or *user_file_method*
+    is ``"delete"``.
     """
+    to_trash = not (permanent or user_file_method == "delete")
     ex = {os.path.abspath(p) for p in excludes}
     skip = set(skip_cleaners)
     items = []
     for r in results:
         if not r.selectable:
             continue
-        if r.option.requires_app_closed and r.cleaner.id in skip:
+        if r.requires_app_closed and (r.cleaner.id in skip or r.key in skip):
             continue
         cmds = [list(a) for a in r.commands]
         if cmds and not _then_delete(r):
             entries = []
         else:
-            entries = [e for e in r.entries if os.path.abspath(e.path) not in ex]
+            entries = [replace(e, action="trash") if to_trash and e.action == "delete"
+                       and is_user_content(r, e) else e
+                       for e in r.entries if os.path.abspath(e.path) not in ex]
         if not (entries or cmds or r.root_actions):
             continue
         items.append(PlanItem(result=r, entries=entries, commands=cmds,

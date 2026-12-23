@@ -12,6 +12,7 @@ import shutil
 import subprocess
 from dataclasses import dataclass, field
 
+from ..i18n import _
 from . import parsers
 
 SAFE_ENV_KEYS = ("HOME", "USER", "LOGNAME", "PATH", "XDG_RUNTIME_DIR", "XDG_CACHE_HOME",
@@ -45,6 +46,7 @@ COMMANDS: dict[str, CommandSpec] = {
     "npm.clean": CommandSpec(("npm",), ("cache", "clean", "--force")),
     "yarn.clean": CommandSpec(("yarn",), ("cache", "clean")),
     "yarn.clean_mirror": CommandSpec(("yarn",), ("cache", "clean", "--mirror")),
+    "hf.prune": CommandSpec(("hf",), ("cache", "prune", "-y")),  # detached revisions only
     "pnpm.prune": CommandSpec(("pnpm",), ("store", "prune")),
     "go.cache": CommandSpec(("go",), ("clean", "-cache")),
     "go.modcache": CommandSpec(("go",), ("clean", "-modcache")),
@@ -60,6 +62,8 @@ COMMANDS: dict[str, CommandSpec] = {
     "flatpak.user_unused": CommandSpec(("flatpak",), ("uninstall", "--user", "--unused", "-y")),
     "docker.builder": CommandSpec(("docker",), ("builder", "prune", "-f"), needs_docker=True),
     "docker.builder_all": CommandSpec(("docker",), ("builder", "prune", "-f", "--all"),
+                                      needs_docker=True),
+    "docker.builder_old": CommandSpec(("docker",), ("builder", "prune", "-f", "--filter", "until=168h"),
                                       needs_docker=True),
     "docker.system": CommandSpec(("docker",), ("system", "prune", "-f"), needs_docker=True),
     "docker.images_all": CommandSpec(("docker",), ("image", "prune", "-a", "-f"), needs_docker=True),
@@ -127,6 +131,41 @@ def run(argv: list[str], timeout: int = 600, input_text: str | None = None,
 
 
 # --------------------------------------------------------------------------
+# cache-location lookups (read-only, used by the registry when asked to)
+# --------------------------------------------------------------------------
+
+TOOL_TIMEOUT = 5
+_TOOL_CACHE_DIRS = {
+    "gocache": ("go", ("env", "GOCACHE")),
+    "gomodcache": ("go", ("env", "GOMODCACHE")),
+    "yarn_cache": ("yarn", ("cache", "dir")),
+}
+
+
+def tool_cache_dir(kind: str) -> str | None:
+    """Cache directory reported by the tool itself (``go env``, ``yarn cache dir``).
+
+    None when the tool is missing, fails, times out or prints no absolute path;
+    callers then fall back to the env var and the built-in default. stdin is
+    closed so a corepack download prompt cannot block.
+    """
+    spec = _TOOL_CACHE_DIRS.get(kind)
+    if spec is None:
+        return None
+    tool, args = spec
+    path = which(tool)
+    if not path:
+        return None
+    r = run([path, *args], timeout=TOOL_TIMEOUT, input_text="")
+    if not r.ok:
+        return None
+    lines = [ln.strip() for ln in r.stdout.splitlines() if ln.strip()]
+    if not lines or not os.path.isabs(lines[-1]):
+        return None
+    return lines[-1]
+
+
+# --------------------------------------------------------------------------
 # size probes for command / root items (read-only)
 # --------------------------------------------------------------------------
 
@@ -149,7 +188,7 @@ def probe(probe_id: str, config: dict | None = None) -> Probe:
     if probe_id.startswith("docker_df:"):
         df = _docker_df()
         if df is None:
-            return Probe(None, detail="Docker not accessible without root")
+            return Probe(None, detail=_("Docker not accessible without root"))
         kinds = probe_id.split(":", 1)[1].split("+")
         total = sum(df.get(k, {}).get("reclaimable", 0) for k in kinds)
         return Probe(total, approximate=len(kinds) > 1)
@@ -161,13 +200,13 @@ def probe(probe_id: str, config: dict | None = None) -> Probe:
         usage = parsers.parse_journal_usage(r.stdout + r.stderr)
         keep = int(config.get("journal_size_mb", 200)) * 1024 * 1024
         if not usage:
-            return Probe(None, detail="journal size needs root")
+            return Probe(None, detail=_("journal size needs root"))
         return Probe(max(0, usage - keep), approximate=True,
-                     detail=f"journal uses {usage // (1024 * 1024)} MiB")
+                     detail=_("journal uses {mib} MiB").format(mib=usage // (1024 * 1024)))
     if probe_id == "snap_disabled":
         snap = which("snap")
         if not snap:
-            return Probe(None, detail="snapd not installed")
+            return Probe(None, detail=_("snapd not installed"))
         r = run([snap, "list", "--all", "--color=never", "--unicode=never"], timeout=60)
         total = 0
         names = []
@@ -192,7 +231,7 @@ def probe(probe_id: str, config: dict | None = None) -> Probe:
     if probe_id in ("flatpak_user_unused", "flatpak_system_unused"):
         fp = which("flatpak")
         if not fp:
-            return Probe(None, detail="flatpak not installed")
+            return Probe(None, detail=_("flatpak not installed"))
         scope = "--user" if probe_id == "flatpak_user_unused" else "--system"
         rts = run([fp, "list", scope, "--runtime", "--columns=application,branch,size"], timeout=60)
         apps = run([fp, "list", "--app", "--columns=runtime"], timeout=60)

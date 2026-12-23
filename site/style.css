@@ -1,0 +1,34 @@
+:root{--bg:#fafafa;--fg:#1f2328;--muted:#57606a;--card:#fff;--line:#d8dee4;--accent:#c2410c;--accent-fg:#fff;--code:#f0f2f4}
+@media (prefers-color-scheme:dark){:root{--bg:#171a1d;--fg:#e6e9ec;--muted:#9aa4ad;--card:#22262a;--line:#353b41;--accent:#f97316;--accent-fg:#1a1208;--code:#101214}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,Ubuntu,sans-serif}
+a{color:var(--accent)}
+.wrap{max-width:60rem;margin:0 auto;padding:0 1rem}
+header.hero{padding:3rem 0 2rem;text-align:center}
+.hero img.logo{width:96px;height:96px}
+.hero h1{font-size:2.4rem;margin:.5rem 0 .25rem}
+.hero p{max-width:40rem;margin:.5rem auto;color:var(--muted)}
+.buttons{display:flex;gap:.75rem;justify-content:center;flex-wrap:wrap;margin-top:1.25rem}
+.btn{display:inline-block;padding:.6rem 1.2rem;border-radius:999px;border:1px solid var(--accent);text-decoration:none;font-weight:600}
+.btn.primary{background:var(--accent);color:var(--accent-fg)}
+section{padding:1.5rem 0}
+h2{font-size:1.5rem;border-bottom:1px solid var(--line);padding-bottom:.3rem}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(15rem,1fr));gap:1rem}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:1rem}
+.card h3{margin:.1rem 0 .4rem;font-size:1.05rem}
+.card p{margin:0;color:var(--muted);font-size:.95rem}
+main.wrap{max-width:78rem}
+main>section{max-width:60rem;margin:0 auto}
+main>section#screenshots{max-width:none}
+.gallery{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem}
+@media (max-width:800px){.gallery{grid-template-columns:minmax(0,1fr)}}
+figure{margin:0;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:.75rem}
+figure img{display:block;width:100%;height:auto;border-radius:6px}
+figcaption{margin-top:.5rem;color:var(--muted);font-size:.92rem}
+pre,code{background:var(--code);border-radius:6px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.9rem}
+code{padding:.1rem .3rem}
+pre{padding:.8rem 1rem;overflow-x:auto}
+pre code{padding:0}
+ul.safety li{margin:.4rem 0}
+footer{border-top:1px solid var(--line);margin-top:2rem;padding:1.5rem 0;color:var(--muted);text-align:center;font-size:.95rem}
+@media (max-width:480px){.hero h1{font-size:1.8rem}.wrap{padding:0 .75rem}}

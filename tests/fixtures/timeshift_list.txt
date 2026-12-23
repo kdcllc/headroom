@@ -1,0 +1,16 @@
+# Modelled on `timeshift --list` as printed by linuxmint/timeshift master (checked 2026-12-23):
+#   https://github.com/linuxmint/timeshift/blob/master/src/Core/SnapshotRepo.vala  print_status()
+#   https://github.com/linuxmint/timeshift/blob/master/src/AppConsole.vala          list_snapshots()
+# Release tag master.mint27. Device/UUID/path values are fictional; the real output is
+# not produced here (timeshift is not installed), so only the layout is upstream-derived.
+Device : sda1 (sda)
+UUID   : 5d7d3c1e-0000-4000-8000-000000000001
+Path   : /media/user/5d7d3c1e-0000-4000-8000-000000000001
+Mode   : RSYNC
+Status : OK
+2 snapshots, 35.2 GB free
+
+Num     Name                 Tags  Description
+------------------------------------------------------------------------------
+0    >  2026-12-01_10-00-01  O     
+1    >  2026-12-15_10-00-01  D     
