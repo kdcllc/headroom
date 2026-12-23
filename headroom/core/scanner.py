@@ -17,6 +17,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any
 
+from ..i18n import N_, _
 from . import commands, paths, procs, selectors
 from .models import CleanerDef, Entry, Option, ScanResult, Target
 from .registry import Registry
@@ -370,13 +371,14 @@ def scan_option(option: Option, cleaner: CleanerDef, ctx: ScanContext) -> list[S
             if ctx.helper_available:
                 base.root_actions = [_resolve_params(option.root_fallback, ctx.config)]
             else:
-                base.unavailable = HELPER_MISSING
+                base.unavailable = _(HELPER_MISSING)
         elif option.command_only or not entries:
-            base.unavailable = f"{commands.COMMANDS[option.command].tools[0]} is not installed"
+            base.unavailable = _("{tool} is not installed").format(
+                tool=commands.COMMANDS[option.command].tools[0])
     if option.root_action:
         base.root_actions = [_resolve_params(option.root_action, ctx.config)]
         if not ctx.helper_available:
-            base.unavailable = HELPER_MISSING
+            base.unavailable = _(HELPER_MISSING)
 
     if option.root or option.probe or option.probe_paths:
         _size_probe(base, option, ctx)
@@ -488,8 +490,8 @@ def _split_rows(option: Option, cleaner: CleanerDef, entries: list[Entry]) -> li
     return results
 
 
-HELPER_MISSING = ("Install the .deb (or run `sudo make install-helper`) "
-                  "to enable system cleaning")
+HELPER_MISSING = N_("Install the .deb (or run `sudo make install-helper`) "
+                    "to enable system cleaning")
 
 
 def root_size_for(option: Option, ctx: ScanContext) -> int | None:

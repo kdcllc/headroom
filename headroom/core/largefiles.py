@@ -13,6 +13,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
+from ..i18n import N_, _
 from . import paths
 from .scanner import Cancelled, du
 
@@ -108,21 +109,26 @@ def find_large_files(roots: list[str], threshold: int, policy: paths.SafetyPolic
     return out
 
 
+def category_label(category: str) -> str:
+    """Translated display text for a ``Found.category`` (which stays English)."""
+    return _(category)
+
+
 def file_category(name: str) -> str:
     low = name.lower()
     if low.endswith(".iso"):
-        return "ISO image"
+        return N_("ISO image")
     if low.endswith(".appimage"):
-        return "AppImage"
+        return N_("AppImage")
     if low.endswith(".deb"):
-        return "Debian package"
+        return N_("Debian package")
     if low.endswith(ARCHIVE_EXT):
-        return "Archive"
+        return N_("Archive")
     if low.endswith((".mp4", ".mkv", ".mov", ".avi", ".webm")):
-        return "Video"
+        return N_("Video")
     if low.endswith((".qcow2", ".vdi", ".vmdk", ".img", ".vhd", ".vhdx")):
-        return "Disk image"
-    return "File"
+        return N_("Disk image")
+    return N_("File")
 
 
 def _is_junk(path: str, name: str) -> bool:

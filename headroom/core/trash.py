@@ -6,11 +6,12 @@ import os
 import time
 import urllib.parse
 
+from ..i18n import N_, MsgMixin
 from . import paths
 
 
-class TrashError(OSError):
-    pass
+class TrashError(MsgMixin, OSError):
+    """``str()`` is translated; ``.english`` is the untranslated reason (logs)."""
 
 
 def home_trash() -> str:
@@ -29,7 +30,7 @@ def _trash_home(path: str) -> str:
     os.makedirs(files, mode=0o700, exist_ok=True)
     os.makedirs(info, mode=0o700, exist_ok=True)
     if os.lstat(path).st_dev != os.lstat(files).st_dev:
-        raise TrashError(f"{path} is on another filesystem than the home trash")
+        raise TrashError(N_("{path} is on another filesystem than the home trash"), path=path)
     base = os.path.basename(path.rstrip("/"))
     name = base
     n = 1
@@ -105,14 +106,14 @@ def trash(path: str, use_gio: bool = True) -> str | None:
             try:
                 Gio.File.new_for_path(path).trash(None)
             except GLib.Error as exc:
-                raise TrashError(exc.message) from exc
+                raise TrashError("{msg}", msg=exc.message) from exc
             return find_trashed(path)
     try:
         return _trash_home(path)
     except TrashError:
         raise
     except OSError as exc:
-        raise TrashError(str(exc)) from exc
+        raise TrashError("{msg}", msg=str(exc)) from exc
 
 
 def restore(trashed_files_path: str) -> str:
@@ -122,9 +123,9 @@ def restore(trashed_files_path: str) -> str:
                              "info", name + ".trashinfo")
     original = read_trashinfo(info_path).get("Path")
     if not original or not os.path.isabs(original):
-        raise TrashError("trash info has no original path")
+        raise TrashError(N_("trash info has no original path"))
     if os.path.lexists(original):
-        raise TrashError(f"{original} already exists")
+        raise TrashError(N_("{path} already exists"), path=original)
     os.makedirs(os.path.dirname(original), exist_ok=True)
     os.rename(trashed_files_path, original)
     try:

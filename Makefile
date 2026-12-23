@@ -41,9 +41,11 @@ deb-simple:
 	scripts/build-deb.sh dist
 
 pot:
-	mkdir -p po
-	xgettext --language=Python --keyword=_ --keyword=ngettext:1,2 --from-code=UTF-8 \
-	    --package-name=headroom -o po/headroom.pot $$(find headroom -name '*.py' | sort)
+	mkdir -p po build
+	$(PY) scripts/extract_json_strings.py > build/json-strings.py
+	xgettext --language=Python --keyword=_ --keyword=N_ --keyword=ngettext:1,2 --from-code=UTF-8 \
+	    --package-name=headroom -o po/headroom.pot $$(find headroom -name '*.py' | sort) \
+	    build/json-strings.py
 
 install-user:
 	install -d $(PREFIX)/lib/headroom $(PREFIX)/bin $(HOME)/.local/share/applications \

@@ -17,6 +17,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+from ..i18n import _
 from . import commands, paths, selectors
 from .config import DEFAULTS as CONFIG_DEFAULTS
 from .models import GROUP_BY, METHODS, MODES, RATINGS, CleanerDef, Option, RunningSpec, Target
@@ -334,7 +335,8 @@ def _parse_option(raw: dict[str, Any], cleaner_id: str, variables: dict[str, lis
     if not targets and not command and not ra and method != "report":
         return None  # every target used a var this definition doesn't have
     return Option(
-        id=oid, label=str(raw.get("label", oid)), description=str(raw.get("description", "")),
+        id=oid, label=_(str(raw.get("label", oid))),
+        description=_(str(raw.get("description", ""))) if raw.get("description") else "",
         rating=rating, root=root, requires_app_closed=bool(raw.get("requires_app_closed", False)),
         targets=targets, method=method, command=command,
         command_only=bool(raw.get("command_only", False)),
@@ -393,7 +395,7 @@ def parse_cleaner(raw: dict[str, Any], templates: dict[str, dict[str, Any]],
     )
     for root in variables.get("config", []) + variables.get("root", []):
         registry.config_roots.add(os.path.realpath(paths.expand(root)))
-    return CleanerDef(id=cid, label=str(raw.get("label", cid)), category=category,
+    return CleanerDef(id=cid, label=_(str(raw.get("label", cid))), category=category,
                       options=options, running=running, source=source, custom=custom)
 
 

@@ -12,6 +12,7 @@ import shutil
 import subprocess
 from dataclasses import dataclass, field
 
+from ..i18n import _
 from . import parsers
 
 SAFE_ENV_KEYS = ("HOME", "USER", "LOGNAME", "PATH", "XDG_RUNTIME_DIR", "XDG_CACHE_HOME",
@@ -187,7 +188,7 @@ def probe(probe_id: str, config: dict | None = None) -> Probe:
     if probe_id.startswith("docker_df:"):
         df = _docker_df()
         if df is None:
-            return Probe(None, detail="Docker not accessible without root")
+            return Probe(None, detail=_("Docker not accessible without root"))
         kinds = probe_id.split(":", 1)[1].split("+")
         total = sum(df.get(k, {}).get("reclaimable", 0) for k in kinds)
         return Probe(total, approximate=len(kinds) > 1)
@@ -199,13 +200,13 @@ def probe(probe_id: str, config: dict | None = None) -> Probe:
         usage = parsers.parse_journal_usage(r.stdout + r.stderr)
         keep = int(config.get("journal_size_mb", 200)) * 1024 * 1024
         if not usage:
-            return Probe(None, detail="journal size needs root")
+            return Probe(None, detail=_("journal size needs root"))
         return Probe(max(0, usage - keep), approximate=True,
-                     detail=f"journal uses {usage // (1024 * 1024)} MiB")
+                     detail=_("journal uses {mib} MiB").format(mib=usage // (1024 * 1024)))
     if probe_id == "snap_disabled":
         snap = which("snap")
         if not snap:
-            return Probe(None, detail="snapd not installed")
+            return Probe(None, detail=_("snapd not installed"))
         r = run([snap, "list", "--all", "--color=never", "--unicode=never"], timeout=60)
         total = 0
         names = []
@@ -230,7 +231,7 @@ def probe(probe_id: str, config: dict | None = None) -> Probe:
     if probe_id in ("flatpak_user_unused", "flatpak_system_unused"):
         fp = which("flatpak")
         if not fp:
-            return Probe(None, detail="flatpak not installed")
+            return Probe(None, detail=_("flatpak not installed"))
         scope = "--user" if probe_id == "flatpak_user_unused" else "--system"
         rts = run([fp, "list", scope, "--runtime", "--columns=application,branch,size"], timeout=60)
         apps = run([fp, "list", "--app", "--columns=runtime"], timeout=60)

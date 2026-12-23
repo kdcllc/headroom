@@ -267,3 +267,35 @@ def test_poetry_virtualenvs_survive_every_shipped_option(home, policy):
             trash_func=lambda p: trash.trash(p, use_gio=False)).run(plan)
     assert (venv / "proj/bin/python").read_bytes() == b"x" * 9000
     assert not (home / ".cache/pypoetry/cache/x").exists()
+
+
+def test_cancel_mid_tree_stops_within_bounded_entries(home, policy, tmp_path):
+    """Cancelling during one large tree stops promptly, keeps partial bytes, reports cancelled."""
+    import threading
+    for i in range(300):
+        write(home / f".cache/app/big/f{i:03d}", b"x" * 4096)
+    write(home / ".cache/app/other", b"y" * 4096)
+    rows = _scan(policy, [Target("contents", str(home / ".cache/app"))])
+    cancel = threading.Event()
+    calls = []
+    real_unlink = os.unlink
+
+    def counting_unlink(name, *a, **kw):
+        calls.append(name)
+        real_unlink(name, *a, **kw)
+        if len(calls) == 5:
+            cancel.set()
+
+    log = CleanLog(str(tmp_path / "log"))
+    orig = deleter_mod.os.unlink
+    deleter_mod.os.unlink = counting_unlink
+    try:
+        rep = Deleter(policy, dry_run=False, log=log, cancel=cancel).run(_plan(rows))
+    finally:
+        deleter_mod.os.unlink = orig
+    assert rep.cancelled is True
+    assert rep.items[0].status == "cancelled"
+    assert len(calls) <= 7                      # bounded: stops within a couple of entries
+    assert rep.items[0].deleted == len(calls) and rep.items[0].freed > 0
+    assert len(os.listdir(home / ".cache/app/big")) >= 290   # the rest is untouched
+    assert any(r.get("result") == "cancelled" for r in read_log(log.path))
