@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Headroom: free up disk space safely on Ubuntu 22.04</title>
+<meta name="description" content="Headroom is a native GTK4 / libadwaita disk-space cleaner for Ubuntu 22.04 LTS. It previews exactly what would be removed and cleans only what you select.">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="hero">
+  <div class="wrap">
+    <img class="logo" src="icon.svg" alt="Headroom application icon">
+    <h1>Headroom</h1>
+    <p>A native GTK4 / libadwaita disk-space cleaner for Ubuntu 22.04 LTS (Jammy). It shows the real on-disk size of each item, previews exactly what would be removed, and cleans only what you select.</p>
+    <div class="buttons">
+      <a class="btn primary" href="https://github.com/kdcllc/headroom/releases">Download .deb</a>
+      <a class="btn" href="https://github.com/kdcllc/headroom">View on GitHub</a>
+    </div>
+  </div>
+</header>
+<main class="wrap">
+  <section id="cleans">
+    <h2>What it cleans</h2>
+    <p>Headroom scans editor, Electron and browser caches, developer package caches, logs, old snap revisions, Docker leftovers, the Trash and large files. The full list of every cleaner, path, method and rating is in the <a href="https://github.com/kdcllc/headroom/blob/master/docs/CLEANERS.md">cleaner reference</a>.</p>
+    <div class="grid">
+      <div class="card"><h3>Code Editors</h3><p>Cursor, Visual Studio Code, VS Code Insiders and VSCodium caches.</p></div>
+      <div class="card"><h3>Electron Apps</h3><p>Slack, Discord, Obsidian, Postman, Signal, Spotify and more.</p></div>
+      <div class="card"><h3>Browsers</h3><p>Firefox, LibreWolf, Google Chrome, Chromium, Brave and Microsoft Edge.</p></div>
+      <div class="card"><h3>Developer Caches</h3><p>pip, uv, npm, Yarn, pnpm, Go, Cargo, Gradle, Maven, NuGet, conda, Hugging Face and more.</p></div>
+      <div class="card"><h3>User Caches</h3><p>Thumbnails, GPU shader caches, font cache, GNOME Tracker, Flatpak app caches and other <code>~/.cache</code> entries.</p></div>
+      <div class="card"><h3>System</h3><p>APT packages, the system journal, log files, crash reports, temporary files and Timeshift.</p></div>
+      <div class="card"><h3>Docker</h3><p>Docker leftovers.</p></div>
+      <div class="card"><h3>Snaps &amp; Flatpak</h3><p>Snap packages and Flatpak.</p></div>
+      <div class="card"><h3>Trash &amp; Desktop</h3><p>The Trash, X session logs, the recent files list, Nautilus metadata and core dumps in Home.</p></div>
+    </div>
+  </section>
+
+  <section id="safety">
+    <h2>Safety model</h2>
+    <ul class="safety">
+      <li><strong>Dry run is on by default.</strong> The whole flow (scan, select, preview, confirm, progress, result) runs without changing anything until you switch off Dry run in the header bar.</li>
+      <li><strong>Preview before you clean.</strong> Preview lists every path, its size, type and date, plus the exact argv of any command.</li>
+      <li><strong>User files go to the Trash.</strong> Downloads, large files and project junk are moved to the Trash; permanent delete is a separate, confirmed action.</li>
+      <li><strong>Ratings.</strong> Only Safe items whose app is not running are pre-selected. Caution items are never pre-selected, and Advanced items are hidden unless you turn them on.</li>
+      <li><strong>Allow-list roots and a deny-list that always wins.</strong> <code>$HOME</code>, <code>~/.ssh</code>, <code>~/.gnupg</code>, keyrings, Firefox profiles, editor settings and keybindings, <code>~/Documents</code>, <code>~/Pictures</code>, <code>~/Desktop</code> and system directories are never touched.</li>
+      <li><strong>No symlink following</strong>, and every entry is re-checked at delete time.</li>
+      <li><strong>No shell anywhere.</strong> Every subprocess call uses argv lists with a timeout.</li>
+      <li><strong>Root actions go through one polkit prompt</strong> and a small helper that accepts only a fixed list of action IDs. The app never asks for a password at startup and never kills processes.</li>
+    </ul>
+  </section>
+
+  <section id="screenshots">
+    <h2>Screenshots</h2>
+    <p>Generated from a fictional demo machine in dry-run mode; nothing in them comes from a real computer.</p>
+    <div class="grid">
+      <figure>
+        <img src="screenshots/overview.png" alt="Headroom overview after a scan: disk usage bars and a list of the largest reclaimable items with Safe and Caution ratings" width="1280" height="800" loading="lazy">
+        <figcaption>Overview after a scan: disk usage and the largest reclaimable items, each with a rating.</figcaption>
+      </figure>
+      <figure>
+        <img src="screenshots/category.png" alt="The Code Editors page listing Cursor and Visual Studio Code with checkboxes and reclaimable sizes" width="1280" height="800" loading="lazy">
+        <figcaption>A category page: one row per app with a checkbox, the reclaimable size and the selected size.</figcaption>
+      </figure>
+      <figure>
+        <img src="screenshots/preview.png" alt="The Preview dialog listing the paths, sizes, types and dates of everything a clean would act on, grouped by item" width="1000" height="640" loading="lazy">
+        <figcaption>Preview lists every path a clean would act on, grouped by item. Nothing has been changed yet.</figcaption>
+      </figure>
+      <figure>
+        <img src="screenshots/preferences.png" alt="The Preferences window with the Show advanced items, Start in dry-run mode and Move user files to Trash switches" width="900" height="640" loading="lazy">
+        <figcaption>Preferences: advanced items, dry-run mode, the Trash for user files and the thresholds.</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section id="install">
+    <h2>Install</h2>
+    <p>Headroom targets <strong>Ubuntu 22.04 LTS (Jammy)</strong>. Every pull request merged into <code>master</code> publishes a release with the <code>.deb</code> attached; installing it enables system cleaning.</p>
+    <pre><code>wget https://github.com/kdcllc/headroom/releases/latest/download/headroom_latest_all.deb
+sudo apt install ./headroom_latest_all.deb</code></pre>
+    <p>Then start <strong>Headroom</strong> from the app grid, or run <code>headroom</code>. Dependencies are apt only: no PPAs, no pip.</p>
+  </section>
+</main>
+<footer>
+  <div class="wrap">
+    <p>Headroom is licensed GPL-3.0-or-later. <a href="https://github.com/kdcllc/headroom/blob/master/LICENSE">License</a> · <a href="https://github.com/kdcllc/headroom">Repository</a> · <a href="https://github.com/kdcllc/headroom/releases">Releases</a></p>
+  </div>
+</footer>
+</body>
+</html>

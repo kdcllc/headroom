@@ -7,7 +7,7 @@ LIBEXEC   := /usr/libexec/headroom
 POLKIT    := /usr/share/polkit-1/actions
 
 .PHONY: run test test-ui lint venv deb deb-simple install-user uninstall-user install-helper \
-        uninstall-helper docs pot clean
+        uninstall-helper docs pot screenshots clean
 
 run:
 	$(PY) -m headroom
@@ -27,6 +27,10 @@ lint:
 	$(VENV)/bin/ruff check headroom tests scripts helper/headroom-helper
 	desktop-file-validate data/$(APP_ID).desktop
 	appstreamcli validate --no-net data/$(APP_ID).metainfo.xml
+
+# Site screenshots from a fictional demo machine (see scripts/screenshots.py); needs xvfb + imagemagick
+screenshots:
+	xvfb-run -a -s "-screen 0 1280x900x24" env GDK_BACKEND=x11 $(VENV)/bin/python -B scripts/screenshots.py --out site/screenshots
 
 docs:
 	$(PY) scripts/gen_cleaner_docs.py

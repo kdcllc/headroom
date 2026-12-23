@@ -2,6 +2,8 @@
 
 A native GTK4 / libadwaita disk-space cleaner for **Ubuntu 22.04 LTS (Jammy)**. It scans editor, Electron and browser caches, developer package caches, logs, old snap revisions, Docker leftovers, the Trash and large files. It shows the real on-disk size of each item, previews exactly what would be removed, and cleans only what you select. Root-only actions go through one polkit prompt and a small helper that accepts only a fixed list of action IDs.
 
+Project site: <https://kdcllc.github.io/headroom/>
+
 > **Dry run is on by default.** The whole flow (scan → select → preview → confirm → progress → result) runs without changing anything until you switch off **Dry run** in the header bar.
 
 ## Defaults chosen for this build
@@ -192,6 +194,7 @@ make test        # 132 unit tests (no GTK needed)
 make test-ui     # GUI smoke tests under xvfb (GDK_BACKEND=x11)
 make lint        # ruff + desktop-file-validate + appstreamcli
 make docs        # regenerate docs/CLEANERS.md
+make screenshots # regenerate site/screenshots from a fictional demo machine (needs xvfb, imagemagick)
 make pot         # needs gettext: xgettext -> po/headroom.pot
 ```
 
