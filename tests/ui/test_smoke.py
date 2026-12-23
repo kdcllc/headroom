@@ -124,3 +124,48 @@ def test_finder_downloads(app):
     assert iterate_until(lambda: not fp.busy and fp.found, 15)
     names = {os.path.basename(f.path) for f in fp.found}
     assert {"ubuntu-22.04.iso", "tool.AppImage"} <= names
+
+
+def _child_rows(*names, running_now=False):
+    """Safe rows as the scanner builds them for ~/.cache/<name>: each with its own running spec."""
+    from headroom.core import procs
+    from headroom.core.models import CleanerDef, Option, ScanResult
+    opt = Option(id="other-caches.child", label="Other", description="", rating="safe",
+                 split=True, row_running=True)
+    cleaner = CleanerDef(id="other-caches", label="Other caches", category="test-only", options=[opt])
+    return cleaner, [ScanResult(key=f"{opt.id}:{n}", option=opt, cleaner=cleaner, label=n,
+                                commands=[["true"]], running=procs.spec_for_child(n),
+                                running_now=running_now) for n in names]
+
+
+def test_guard_uses_row_running_spec(app, monkeypatch):
+    from headroom.core import procs
+    from headroom.ui import window
+    _cleaner, rows = _child_rows("busyapp", "idleapp")
+    proc = procs.ProcInfo(1234, "busyapp", "/usr/bin/busyapp", ["busyapp"], "", os.getuid())
+    monkeypatch.setattr(window.procs, "iter_procs", lambda *a, **k: iter([proc]))
+    listed, skipped = [], []
+
+    def fake_guard(parent, apps, on_result):
+        listed.append(apps)
+        on_result("skip")
+    monkeypatch.setattr(window, "running_guard", fake_guard)
+    # through the class: another test replaces _guard on the shared instance
+    window.MainWindow._guard(app.window, rows, skipped.append)
+    assert listed == [["busyapp"]]
+    assert skipped == [{"other-caches.child:busyapp"}]
+
+
+def test_running_row_not_preselected(app, monkeypatch):
+    win = app.window
+    cleaner, (busy,) = _child_rows("busyapp", running_now=True)
+    _cleaner, (idle_row,) = _child_rows("idleapp")
+    with monkeypatch.context() as mp:
+        for name in ("results", "by_cleaner", "running", "seen_keys", "selected"):
+            mp.setattr(win, name, type(getattr(win, name))())
+        win._on_cleaner(cleaner, [busy, idle_row], False)
+        assert win.selected == {idle_row.key}
+        win.selected.clear()
+        win.select_all_safe()
+        assert win.selected == {idle_row.key}
+    win.update_totals()

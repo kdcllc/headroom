@@ -306,6 +306,18 @@ def test_tools_resolved_once_and_only_when_used(home, tmp_path):
     assert reg.option("x.cache").targets[0].path == str(home / ".cache/go-build")
 
 
+def test_tool_resolved_once_across_cleaners(home, tmp_path):
+    d = tmp_path / "defs"
+    for cid in ("x", "y"):
+        opt = {"id": f"{cid}.cache", "targets": [{"mode": "contents", "path": "{gocache}"}]}
+        _write_def(d, f"{cid}.json", _minimal(option=opt, id=cid))
+    calls = []
+    reg = load_registry(str(d), custom_dir="", discover=False, strict=True, resolve_tools=True,
+                        tool_resolver=lambda kind: calls.append(kind))
+    assert reg.option("x.cache") is not None and reg.option("y.cache") is not None
+    assert calls == ["gocache"]
+
+
 def test_literal_paths_and_custom_cleaners_still_raise(home, tmp_path, monkeypatch):
     d = tmp_path / "defs"
     _write_def(d, "x.json", _minimal(option={"targets": [
