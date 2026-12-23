@@ -50,12 +50,12 @@ def _buttons(w):
 def _fresh_state(win, monkeypatch):
     win.__dict__.pop("_guard", None)
     for name in ("results", "by_cleaner", "running", "seen_keys", "selected"):
-        monkeypatch.setattr(win, name, type(getattr(win, name))())
+        monkeypatch.setattr(win.session, name, type(getattr(win.session, name))())
 
 
 def _busy_row():
-    from headroom.core import procs
-    from headroom.core.models import CleanerDef, Option, ScanResult
+    from headroom.domain.models import CleanerDef, Option, ScanResult
+    from headroom.infrastructure import procs
     opt = Option(id="flow.child", label="Flow", description="", rating="safe", split=True,
                  row_running=True)
     cleaner = CleanerDef(id="flow", label="Flow", category="test-only", options=[opt])
@@ -68,10 +68,10 @@ def _busy_row():
 # ------------------------------------------------------------ G-08: Retry / Skip / Cancel guard
 @pytest.mark.parametrize("response,expected", [("Skip these items", "skip"), ("Cancel", "cancel")])
 def test_guard_dialog_skip_and_cancel_never_kill(app, monkeypatch, response, expected):
-    from headroom.ui import window
-    from headroom.ui.window import MainWindow
+    from headroom.infrastructure import backend
+    from headroom.interfaces.gtk.window import MainWindow
     row, proc = _busy_row()
-    monkeypatch.setattr(window.procs, "iter_procs", lambda *a, **k: iter([proc]))
+    monkeypatch.setattr(backend.procs, "iter_procs", lambda *a, **k: iter([proc]))
     kills = []
     monkeypatch.setattr(os, "kill", lambda *a: kills.append(a))
     monkeypatch.setattr(os, "killpg", lambda *a: kills.append(a))
@@ -88,11 +88,11 @@ def test_guard_dialog_skip_and_cancel_never_kill(app, monkeypatch, response, exp
 
 
 def test_guard_dialog_retry_rechecks_and_proceeds_once_app_closed(app, monkeypatch):
-    from headroom.ui import window
-    from headroom.ui.window import MainWindow
+    from headroom.infrastructure import backend
+    from headroom.interfaces.gtk.window import MainWindow
     row, proc = _busy_row()
     running = [proc]
-    monkeypatch.setattr(window.procs, "iter_procs", lambda *a, **k: iter(list(running)))
+    monkeypatch.setattr(backend.procs, "iter_procs", lambda *a, **k: iter(list(running)))
     got = []
     MainWindow._guard(app.window, [row], got.append)
     pump(0.2)
@@ -105,7 +105,7 @@ def test_guard_dialog_retry_rechecks_and_proceeds_once_app_closed(app, monkeypat
 
 # ------------------------------------------------ G-08: trash failed -> ask -> permanent delete
 def _trash_plan(home, name):
-    from headroom.core.models import CleanerDef, CleanPlan, Entry, Option, PlanItem, ScanResult
+    from headroom.domain.models import CleanerDef, CleanPlan, Entry, Option, PlanItem, ScanResult
     root = os.path.join(home, ".cache", "flowtrash")
     path = os.path.join(root, name)
     os.makedirs(root, exist_ok=True)
@@ -119,7 +119,7 @@ def _trash_plan(home, name):
 
 
 def _fail_trash(monkeypatch):
-    from headroom.core import trash
+    from headroom.infrastructure import trash
     calls = []
 
     def boom(path, use_gio=True):
@@ -156,18 +156,18 @@ def test_trash_failure_keeps_file_when_user_cancels(app, monkeypatch):
 
 # ------------------------------------------------------------ G-08: scan / clean mutual exclusion
 def test_scan_refused_while_cleaning_and_clean_refused_while_scanning(app, monkeypatch):
-    from headroom.core.models import CleanPlan
+    from headroom.domain.models import CleanPlan
     win = app.window
     submitted, toasts = [], []
     monkeypatch.setattr(win, "submit", lambda fn, budgeted=True: submitted.append(fn))
     monkeypatch.setattr(win, "toast", toasts.append)
-    monkeypatch.setattr(win, "cleaning", True)
+    monkeypatch.setattr(win.session, "cleaning", True)
     win.start_scan()
     assert win.scanning is False and submitted == []
     win.update_totals()
     assert not win.scan_btn.get_sensitive()            # the Scan button is disabled while cleaning
-    monkeypatch.setattr(win, "cleaning", False)
-    monkeypatch.setattr(win, "scanning", True)
+    monkeypatch.setattr(win.session, "cleaning", False)
+    monkeypatch.setattr(win.session, "scanning", True)
     win.clean_plan(CleanPlan([], dry_run=True))
     assert win.cleaning is False and submitted == []
     assert toasts == ["Wait for the current scan to finish"]
@@ -175,7 +175,7 @@ def test_scan_refused_while_cleaning_and_clean_refused_while_scanning(app, monke
 
 # ------------------------------------------------ G-08: pre-selection excludes running apps
 def test_preselection_excludes_safe_items_of_a_running_app(app, monkeypatch):
-    from headroom.core.models import CleanerDef, Option, ScanResult
+    from headroom.domain.models import CleanerDef, Option, ScanResult
     win = app.window
     _fresh_state(win, monkeypatch)
     opt = Option(id="flow.cache", label="C", description="", rating="safe")
@@ -199,7 +199,7 @@ def test_preselection_excludes_safe_items_of_a_running_app(app, monkeypatch):
 # ------------------------------------------------------------ G-09: single instance
 def test_fixed_app_id_and_default_flags():
     from headroom import APP_ID
-    from headroom.app import HeadroomApplication
+    from headroom.interfaces.app import HeadroomApplication
     a = HeadroomApplication(None)
     assert APP_ID == "io.github.kdcllc.Headroom"
     assert a.get_application_id() == APP_ID
@@ -227,7 +227,7 @@ if role == "main":
 import gi
 gi.require_version("Gtk", "4.0"); gi.require_version("Adw", "1")
 from gi.repository import GLib
-from headroom.app import HeadroomApplication
+from headroom.interfaces.app import HeadroomApplication
 
 class App(HeadroomApplication):
     def do_activate(self):
@@ -273,7 +273,7 @@ def test_second_launch_is_handled_by_the_running_instance(tmp_path):
 # ------------------------------------------------ task 17c: delete wording, results after Trash, stale toasts
 def _wording_plan(home, *, user_delete=0, user_trash=0, cache_delete=0, rating="caution"):
     """A non-dry-run plan with the given numbers of entries per kind (fake HOME, nothing is touched)."""
-    from headroom.core.models import CleanerDef, CleanPlan, Entry, Option, PlanItem, ScanResult
+    from headroom.domain.models import CleanerDef, CleanPlan, Entry, Option, PlanItem, ScanResult
     items = []
     for cat, key, action, n in (("Finder", "w.user", "delete", user_delete),
                                 ("Finder", "w.trash", "trash", user_trash),
@@ -292,7 +292,7 @@ def _wording_plan(home, *, user_delete=0, user_trash=0, cache_delete=0, rating="
 
 def _confirm_texts(win, plan):
     """(body, checkbox labels, Delete button) of confirm_clean for *plan*; the dialog is cancelled."""
-    from headroom.ui.confirm import confirm_clean
+    from headroom.interfaces.gtk.confirm import confirm_clean
     ran = []
     dlg = confirm_clean(win, plan, lambda: ran.append(1))
     pump(0.2)
@@ -347,7 +347,7 @@ def test_confirm_wording_trash_moves_keep_todays_text(app):
 
 def _report(plan, trashed_keys):
     """A finished report for *plan*: items in *trashed_keys* were moved to a fake Trash, the rest deleted."""
-    from headroom.core.models import CleanReport, ItemResult
+    from headroom.domain.models import CleanReport, ItemResult
     rep = CleanReport(dry_run=False)
     for it in plan.items:
         rep.items.append(ItemResult(key=it.result.key, label=it.result.label, freed=it.size, deleted=len(it.entries)))

@@ -1,0 +1,10 @@
+# Merge into lefthook.yml (or `extends: [lefthook-typescript.yml]`).
+pre-commit:
+  commands:
+    ts-format-lint:
+      glob: "*.{ts,tsx,js,jsx,mjs,cjs}"
+      run: npx --no-install biome check --write --no-errors-on-unmatched {staged_files}
+      stage_fixed: true
+    ts-types:
+      glob: "*.{ts,tsx}"
+      run: npx --no-install tsc --noEmit -p tsconfig.json

@@ -1,0 +1,14 @@
+{
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "g=\"{{PROJ}}{{GATE}}\"; [ -f \"$g\" ] || exit 0; exec \"$g\" --scope closure --harness claude"
+          }
+        ]
+      }
+    ]
+  }
+}

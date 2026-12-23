@@ -10,12 +10,13 @@ import sys
 import pytest
 
 from headroom import i18n
-from headroom.core import deleter as deleter_mod
-from headroom.core import paths, planner, privileged, trash
-from headroom.core.deleter import Deleter
-from headroom.core.log import CleanLog, read_log
-from headroom.core.models import CleanerDef, Option, Target
-from headroom.core.scanner import ScanContext, scan_option
+from headroom.domain import paths, planner
+from headroom.domain.models import CleanerDef, Option, Target
+from headroom.infrastructure import deleter as deleter_mod
+from headroom.infrastructure import privileged, trash
+from headroom.infrastructure.deleter import Deleter
+from headroom.infrastructure.log import CleanLog, read_log
+from headroom.infrastructure.scanner import ScanContext, scan_option
 
 from .conftest import ROOT, write
 
@@ -147,7 +148,7 @@ def test_make_pot_wiring():
 
 
 def test_cleaner_labels_translated_at_load(home, french):
-    from headroom.core import registry
+    from headroom.infrastructure import registry
     reg = registry.load_registry(registry.default_data_dir(), custom_dir="", discover=False,
                                  strict=True)
     assert all(c.label.startswith("FR:") for c in reg.cleaners)
@@ -177,7 +178,7 @@ def test_trash_error_english_in_log_translated_in_messages(home, policy, tmp_pat
 def test_helper_error_english_in_log_translated_in_messages(home, policy, tmp_path, french):
     opt = Option(id="r", label="R", description="", rating="safe", root=True, method="root_action")
     c = CleanerDef(id="sys", label="S", category="System", options=[opt])
-    from headroom.core.models import ScanResult
+    from headroom.domain.models import ScanResult
     rows = [ScanResult(key="r0", option=opt, cleaner=c, label="R0",
                        root_actions=[{"id": "apt.clean"}], size=5)]
 

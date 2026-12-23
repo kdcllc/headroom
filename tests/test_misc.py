@@ -6,9 +6,10 @@ import time
 
 import pytest
 
-from headroom.core import commands, config, largefiles, log, planner, privileged, procs
-from headroom.core.models import CleanerDef, Entry, Option, RunningSpec, ScanResult
-from headroom.core.paths import SafetyPolicy
+from headroom.domain import planner
+from headroom.domain.models import CleanerDef, Entry, Option, RunningSpec, ScanResult
+from headroom.domain.paths import SafetyPolicy
+from headroom.infrastructure import commands, config, largefiles, log, privileged, procs
 
 from .conftest import write
 

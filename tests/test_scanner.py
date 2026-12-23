@@ -1,9 +1,9 @@
 import os
 import time
 
-from headroom.core import scanner
-from headroom.core.models import CleanerDef, Option, Target
-from headroom.core.scanner import ScanContext, collect_target, du, safe_glob, scan_option
+from headroom.domain.models import CleanerDef, Option, Target
+from headroom.infrastructure import scanner
+from headroom.infrastructure.scanner import ScanContext, collect_target, du, safe_glob, scan_option
 
 from .conftest import write
 
@@ -175,7 +175,7 @@ def test_split_and_scan_option(home, policy):
 
 
 def test_full_scan_on_fake_home(home):
-    from headroom.core.registry import default_data_dir, load_registry
+    from headroom.infrastructure.registry import default_data_dir, load_registry
     write(home / ".config/Cursor/Cache/Cache_Data/data_1", b"x" * 20000)
     write(home / ".config/Cursor/User/globalStorage/state.vscdb", b"x" * 20000)
     write(home / ".cache/thumbnails/normal/a.png", b"x" * 20000)
@@ -213,7 +213,7 @@ def _flatpak(home):
 
 
 def test_flatpak_shipped_option_one_row_per_app(home):
-    from headroom.core.registry import default_data_dir, load_registry
+    from headroom.infrastructure.registry import default_data_dir, load_registry
     _flatpak(home)
     reg = load_registry(default_data_dir(), custom_dir="", discover=False, strict=True)
     opt = reg.option("flatpak-app-caches.cache")
@@ -263,7 +263,7 @@ def test_collision_falls_back_to_counter(home, policy):
     keys = sorted(r.key for r in _rows(opt, policy))
     assert keys == ["t.opt:same@x", "t.opt:same@y", "t.opt:same@z"]
     # identical ancestor names at every depth: counter in path order
-    from headroom.core.models import Entry
+    from headroom.domain.models import Entry
     e1 = Entry(path="/a/n/same", root="/a", size=1)
     e2 = Entry(path="/b/n/same", root="/b", size=1)
     rows = scanner._disambiguate([("same", "same", [e1]), ("same", "same", [e2])])
@@ -279,7 +279,7 @@ def test_group_by_label_groups_selector_labels(home, policy):
     write(home / ".cache/app/a1/f", b"x" * 9000)
     write(home / ".cache/app/a2/f", b"x" * 9000)
     write(home / ".cache/app/b1/f", b"x" * 9000)
-    from headroom.core import selectors
+    from headroom.infrastructure import selectors
     selectors.SELECTORS["_t_label"] = lambda ps, a, env: [
         (p, "grp-a" if os.path.basename(p).startswith("a") else "grp-b") for p in ps]
     try:
@@ -330,8 +330,8 @@ def test_keep_newest_per_glob_target(home, policy):
 
 
 def test_root_size_applies_to_root_fallback(home, policy, monkeypatch):
-    from headroom.core import commands
-    from headroom.core.models import total_size
+    from headroom.domain.models import total_size
+    from headroom.infrastructure import commands
     mk = lambda oid, **kw: Option(  # noqa: E731
         id=oid, label="B", description="", rating="safe", method="command",
         command="docker.builder", command_only=True, probe="docker_df:Build Cache",
@@ -370,7 +370,7 @@ def _fake_proc(root, pid, comm):
 
 
 def _child_rows(home, policy, names=("foo-app", "Slack")):
-    from headroom.core.registry import default_data_dir, load_registry
+    from headroom.infrastructure.registry import default_data_dir, load_registry
     for n in names:
         write(home / ".cache" / n / "f", b"x" * 9000)
     reg = load_registry(default_data_dir(), custom_dir="", discover=False, strict=True)
@@ -413,7 +413,7 @@ def test_scan_flags_only_the_running_rows_app(home, tmp_path):
 
 
 def test_planner_skip_keys_on_the_row(home, policy):
-    from headroom.core import planner
+    from headroom.domain import planner
     _reg, rows = _child_rows(home, policy)
     slack = "other-caches.child:Slack"
     plan = planner.build_plan(rows, dry_run=True, skip_cleaners={slack})
@@ -423,7 +423,7 @@ def test_planner_skip_keys_on_the_row(home, policy):
 
 
 def test_overlap_totals_add_rows_of_one_option_and_take_max_across_options(home, policy):
-    from headroom.core.models import ScanResult, total_size
+    from headroom.domain.models import ScanResult, total_size
     c = CleanerDef(id="hf", label="HF", category="Developer Caches", options=[])
     models = Option(id="hf.models", label="m", description="", rating="caution", overlap="hf-hub")
     prune = Option(id="hf.prune", label="p", description="", rating="caution", overlap="hf-hub")
@@ -435,9 +435,9 @@ def test_overlap_totals_add_rows_of_one_option_and_take_max_across_options(home,
 
 
 def test_shipped_docker_builder_options_share_one_build_cache_total(home, policy, monkeypatch):
-    from headroom.core import commands
-    from headroom.core.models import total_size
-    from headroom.core.registry import default_data_dir, load_registry
+    from headroom.domain.models import total_size
+    from headroom.infrastructure import commands
+    from headroom.infrastructure.registry import default_data_dir, load_registry
     reg = load_registry(default_data_dir(), custom_dir="", discover=False, strict=True)
     monkeypatch.setattr(commands, "resolve", lambda _c: None)
     monkeypatch.setattr(commands, "probe", lambda *_a: commands.Probe(None))

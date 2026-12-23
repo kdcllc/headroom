@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "hooks": {
+    "stop": [
+      {
+        "command": "g=\"{{GATE}}\"; [ -f \"$g\" ] || { echo '{}'; exit 0; }; o=$(\"$g\" --scope closure --harness cursor); if [ -n \"$o\" ]; then printf '%s\\n' \"$o\"; else echo '{}'; fi; exit 0",
+        "loop_limit": 2
+      }
+    ]
+  }
+}

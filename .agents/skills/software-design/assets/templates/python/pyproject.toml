@@ -1,0 +1,25 @@
+# software-design Python config. install.sh creates this only when pyproject.toml is absent; for an
+# existing pyproject.toml it prints `merge:` with this text. Keep your existing tool configs: the gate
+# uses mypy / black / flake8 when you already configure them instead of pyright / ruff.
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "N"]
+
+[tool.pyright]
+typeCheckingMode = "strict"
+include = ["app", "tests"]
+
+# Optional (gate full scope): vulture dead-code threshold.
+[tool.vulture]
+min_confidence = 80
+
+# Optional opt-in mutation (SD_MUTATION=1): mutmut 3 needs the code to mutate.
+# [tool.mutmut]
+# source_paths = ["app/"]
+# pytest_add_cli_args_test_selection = ["tests/"]
+
+[tool.pytest.ini_options]
+pythonpath = [".", "src"]
+testpaths = ["tests"]

@@ -2,9 +2,9 @@ import json
 import os
 import time
 
-from headroom.core import selectors
-from headroom.core.models import CleanerDef
-from headroom.core.selectors import SelectorEnv
+from headroom.domain.models import CleanerDef
+from headroom.infrastructure import selectors
+from headroom.infrastructure.selectors import SelectorEnv
 
 from .conftest import write
 
@@ -146,9 +146,9 @@ def test_maven_artifacts_selector(home):
 
 
 def test_maven_rows_per_group_never_cross_delete(home):
-    from headroom.core.models import Option, Target
-    from headroom.core.paths import SafetyPolicy
-    from headroom.core.scanner import ScanContext, scan_option
+    from headroom.domain.models import Option, Target
+    from headroom.domain.paths import SafetyPolicy
+    from headroom.infrastructure.scanner import ScanContext, scan_option
     repo = _maven_repo(home)
     pol = SafetyPolicy()
     pol.register_app_root(str(repo))
@@ -168,7 +168,7 @@ def test_maven_rows_per_group_never_cross_delete(home):
 
 
 def test_maven_description_says_one_row_per_group():
-    from headroom.core.registry import default_data_dir, load_registry
+    from headroom.infrastructure.registry import default_data_dir, load_registry
     reg = load_registry(default_data_dir(), custom_dir="", discover=False, strict=True)
     opt = reg.option("maven.repository")
     assert "one row per groupId" in opt.description and opt.group_by == "label"

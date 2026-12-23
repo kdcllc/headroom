@@ -226,4 +226,4 @@ Ratings: **S** Safe (regenerable) · **C** Caution (side effects) · **A** Advan
 
 ## Never touched
 
-The deny-list in `headroom/core/paths.py` always wins: `/`, `$HOME`, `~/.ssh`, `~/.gnupg`, `~/.local/share/keyrings`, `~/.mozilla`, `~/snap/firefox/common/.mozilla`, `~/.config/*/User/{settings.json,keybindings.json,snippets,profiles,globalStorage}` (except `state.vscdb.backup`), `~/.vscode-shared`, `~/.password-store`, `~/Documents`, `~/Pictures`, `~/Desktop`, `/etc`, `/usr`, `/boot`, `/var/lib/dpkg`, `/var/lib/docker`, `/var/cache/debconf` and every mount point.
+The deny-list in `headroom/domain/paths.py` always wins: `/`, `$HOME`, `~/.ssh`, `~/.gnupg`, `~/.local/share/keyrings`, `~/.mozilla`, `~/snap/firefox/common/.mozilla`, `~/.config/*/User/{settings.json,keybindings.json,snippets,profiles,globalStorage}` (except `state.vscdb.backup`), `~/.vscode-shared`, `~/.password-store`, `~/Documents`, `~/Pictures`, `~/Desktop`, `/etc`, `/usr`, `/boot`, `/var/lib/dpkg`, `/var/lib/docker`, `/var/cache/debconf` and every mount point.

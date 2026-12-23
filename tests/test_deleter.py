@@ -4,12 +4,13 @@ import stat
 
 import pytest
 
-from headroom.core import commands, planner, trash
-from headroom.core import deleter as deleter_mod
-from headroom.core.deleter import XBEL_EMPTY, Deleter
-from headroom.core.log import CleanLog, read_log
-from headroom.core.models import CleanerDef, Option, ScanResult, Target
-from headroom.core.scanner import ScanContext, scan_option
+from headroom.domain import planner
+from headroom.domain.models import CleanerDef, Option, ScanResult, Target
+from headroom.infrastructure import commands, trash
+from headroom.infrastructure import deleter as deleter_mod
+from headroom.infrastructure.deleter import XBEL_EMPTY, Deleter
+from headroom.infrastructure.log import CleanLog, read_log
+from headroom.infrastructure.scanner import ScanContext, scan_option
 
 from .conftest import snapshot, write
 
@@ -238,7 +239,7 @@ def test_root_items_batched_into_one_call(home, policy):
 
 def test_poetry_virtualenvs_survive_every_shipped_option(home, policy):
     """§4.6.r3: no shipped option may remove ~/.cache/pypoetry/virtualenvs or an ancestor."""
-    from headroom.core.registry import default_data_dir, load_registry
+    from headroom.infrastructure.registry import default_data_dir, load_registry
 
     def fail(*a, **k):
         raise AssertionError("no command or root action may run")
@@ -303,7 +304,7 @@ def test_cancel_mid_tree_stops_within_bounded_entries(home, policy, tmp_path):
 
 # ---------------------------------------------------- user content: Trash by default (G-01)
 def _finder_rows(path, method="delete"):
-    from headroom.core.models import Entry
+    from headroom.domain.models import Entry
     opt = Option(id="finder.downloads", label="Downloads", description="", rating="caution", method=method)
     c = CleanerDef(id="finder", label="Downloads", category="Finder", options=[opt])
     e = Entry(path=str(path), root=str(path.parent), kind="file", size=10, action="delete")
@@ -324,7 +325,7 @@ def test_planner_trashes_user_content_unless_permanent(home):
 def test_deleter_trashes_downloads_entry_even_from_a_delete_plan(home, policy):
     f = home / "Downloads/b.iso"
     write(f, b"x" * 10)
-    from headroom.core.models import CleanPlan, PlanItem
+    from headroom.domain.models import CleanPlan, PlanItem
     rows = _finder_rows(f)
     trashed = []
     plan = CleanPlan([PlanItem(rows[0], rows[0].entries, [], [])], dry_run=False)  # bypasses the planner
@@ -336,7 +337,7 @@ def test_deleter_trashes_downloads_entry_even_from_a_delete_plan(home, policy):
 def test_deleter_allow_permanent_deletes_downloads_entry(home, policy):
     f = home / "Downloads/c.iso"
     write(f, b"x" * 10)
-    from headroom.core.models import CleanPlan, PlanItem
+    from headroom.domain.models import CleanPlan, PlanItem
     rows = _finder_rows(f)
     plan = CleanPlan([PlanItem(rows[0], rows[0].entries, [], [])], dry_run=False)
     Deleter(policy, dry_run=False, allow_permanent=True,
@@ -356,7 +357,7 @@ data = GLib.get_user_data_dir()
 assert os.path.realpath(data).startswith(os.path.realpath(home) + os.sep), data
 assert os.path.realpath(GLib.get_home_dir()) == os.path.realpath(home), GLib.get_home_dir()
 sys.path.insert(0, sys.argv[2])
-from headroom.core import trash
+from headroom.infrastructure import trash
 target = sys.argv[1]
 dest = trash.trash(target, use_gio=True)
 print(json.dumps({"dest": dest, "gone": not os.path.lexists(target), "data": data}))
@@ -441,7 +442,7 @@ def test_rm_at_skips_a_directory_on_another_device(home):
 
 
 def test_go_modcache_uses_go_clean_modcache_not_file_removal(home, policy, monkeypatch):
-    from headroom.core import registry
+    from headroom.infrastructure import registry
     mod = home / "go/pkg/mod"
     f = write(mod / "example.com/m@v1.0.0/x.go", b"x" * 100)
     os.chmod(f, 0o444)                          # module files are read-only: unlink-based removal is wrong

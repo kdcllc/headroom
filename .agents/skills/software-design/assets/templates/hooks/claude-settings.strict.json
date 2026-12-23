@@ -1,0 +1,25 @@
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "g=\"{{PROJ}}{{GATE}}\"; [ -f \"$g\" ] || exit 0; i=$(cat); f=$(printf '%s\\n' \"$i\" | sed -nE 's/.*\"file_path\" *: *\"(([^\"\\\\]|\\\\.)*)\".*/\\1/p' | head -n 1 | awk 'BEGIN { h = \"0123456789abcdef\" }\n{ s = $0; n = length(s); o = \"\"; i = 1\n  while (i <= n) {\n    ch = substr(s, i, 1)\n    if (ch != \"\\\\\") { o = o ch; i++; continue }\n    e = substr(s, i + 1, 1)\n    if (e == \"\\\\\" || e == \"\\\"\" || e == \"/\") { o = o e; i += 2; continue }\n    if (e == \"u\") {\n      x = tolower(substr(s, i + 2, 4))\n      if (x !~ /^00[0-7][0-9a-f]$/) exit 1\n      v = (index(h, substr(x, 3, 1)) - 1) * 16 + index(h, substr(x, 4, 1)) - 1\n      if (v == 0) exit 1\n      o = o sprintf(\"%c\", v); i += 6; continue\n    }\n    exit 1\n  }\n  print o; exit 0\n}'); [ -n \"$f\" ] || exit 0; printf '%s\\n' \"$i\" | \"$g\" --scope file --harness claude \"$f\"; exit $?"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "g=\"{{PROJ}}{{GATE}}\"; [ -f \"$g\" ] || exit 0; exec \"$g\" --scope closure --harness claude"
+          }
+        ]
+      }
+    ]
+  }
+}

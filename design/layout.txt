@@ -1,0 +1,28 @@
+# design/layout.txt: where each stack's source lives and how it is named (software-design).
+# The layout unit of the gate enforces it: layout/missing-layer, layout/misplaced, layout/naming,
+# layout/test-location. Every directive below was written by `layout.sh detect`:
+#   # detected   found in this repository
+#   # suggested  the stack standard, nothing matching exists yet
+# Edit freely. Paths are repo-relative with `/`; layer is domain|application|infrastructure|interfaces.
+# Reference: references/contract.md sections 10 and 11.
+
+layer python domain headroom/domain  # detected
+layer python application headroom/application  # detected
+layer python infrastructure headroom/infrastructure  # detected
+layer python interfaces headroom/interfaces  # detected
+source python py  # suggested
+naming python file snake_case  # detected
+naming python dir snake_case  # detected
+tests python tests/  # detected
+
+exclude **/node_modules/  # suggested
+exclude **/bin/  # suggested
+exclude **/obj/  # suggested
+exclude **/.venv/  # suggested
+exclude **/dist/  # suggested
+exclude **/migrations/  # suggested
+exclude **/Migrations/  # suggested
+exclude *.config.*  # suggested
+exclude conftest.py  # suggested
+exclude setup.py  # suggested
+exclude *.d.ts  # suggested

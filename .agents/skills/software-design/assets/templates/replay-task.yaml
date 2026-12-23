@@ -1,0 +1,11 @@
+# Replay task: an escaped defect that the skill's gates must catch from now on.
+id: @ID@
+commit: @COMMIT@
+defect: TODO one sentence - what escaped and how it failed
+artifact: @ARTIFACT@
+layer: @LAYER@
+fixture: TODO how to reproduce - repo state or patch to apply, and the command that shows the failure
+expect:
+  catch: true
+  gate: TODO exact gate command, for example scripts/gate --scope closure --harness none
+  rule: TODO expected rule id in the gate output

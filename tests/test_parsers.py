@@ -1,6 +1,6 @@
 import pytest
 
-from headroom.core import parsers
+from headroom.domain import parsers
 
 from .conftest import fixture_text
 

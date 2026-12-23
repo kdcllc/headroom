@@ -3,8 +3,8 @@ import os
 
 import pytest
 
-from headroom.core import registry
-from headroom.core.registry import RegistryError, load_registry
+from headroom.infrastructure import registry
+from headroom.infrastructure.registry import RegistryError, load_registry
 
 from .conftest import write
 
@@ -183,7 +183,7 @@ def _opt_raw(**kw):
 
 
 def _parse_group(raw):
-    from headroom.core.paths import SafetyPolicy
+    from headroom.domain.paths import SafetyPolicy
     reg = registry.Registry(policy=SafetyPolicy())
     return registry._parse_option(raw, "g", {}, reg.policy, False, reg)
 
@@ -276,7 +276,7 @@ def test_failed_tool_falls_back_to_env_then_default(home, monkeypatch):
 
 
 def test_default_load_never_resolves_tools(home, monkeypatch):
-    from headroom.core import commands
+    from headroom.infrastructure import commands
 
     def boom(kind):
         raise AssertionError(f"tool probe for {kind}")
@@ -289,7 +289,7 @@ def test_default_load_never_resolves_tools(home, monkeypatch):
 
 
 def test_resolve_tools_uses_commands_module_attribute(home, monkeypatch):
-    from headroom.core import commands
+    from headroom.infrastructure import commands
     calls = []
     monkeypatch.setattr(commands, "tool_cache_dir", lambda kind: calls.append(kind))
     _strict(resolve_tools=True)
@@ -338,7 +338,7 @@ def test_literal_paths_and_custom_cleaners_still_raise(home, tmp_path, monkeypat
 
 
 def test_huggingface_prune_option(home):
-    from headroom.core import commands
+    from headroom.infrastructure import commands
     reg = _strict()
     prune = reg.option("huggingface.prune")
     assert (prune.rating, prune.method, prune.command, prune.command_only) == (
@@ -353,7 +353,7 @@ def test_huggingface_prune_option(home):
 
 # --------------------------------------------------- docker.builder_old (G-28)
 def test_docker_builder_old_option(home, monkeypatch):
-    from headroom.core import commands
+    from headroom.infrastructure import commands
     reg = _strict()
     o = reg.option("docker.builder_old")
     assert (o.label, o.rating, o.method, o.command, o.command_only) == (

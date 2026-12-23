@@ -1,10 +1,97 @@
+<p align="center"><img src="img/icon.png" alt="Headroom icon" width="96"></p>
+
 # Headroom
 
-A native GTK4 / libadwaita disk-space cleaner for **Ubuntu 22.04 LTS (Jammy)**. It scans editor, Electron and browser caches, developer package caches, logs, old snap revisions, Docker leftovers, the Trash and large files. It shows the real on-disk size of each item, previews exactly what would be removed, and cleans only what you select. Root-only actions go through one polkit prompt and a small helper that accepts only a fixed list of action IDs.
+A native GTK4 / libadwaita disk-space cleaner for **Ubuntu 22.04 LTS (Jammy)**, built for developer machines where editor, browser and package caches quietly eat tens of gigabytes.
+
+[![CI](https://github.com/kdcllc/headroom/actions/workflows/ci.yml/badge.svg)](https://github.com/kdcllc/headroom/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/kdcllc/headroom?include_prereleases)](https://github.com/kdcllc/headroom/releases/latest)
+[![Ubuntu 22.04](https://img.shields.io/badge/ubuntu-22.04%20LTS-E95420?logo=ubuntu&logoColor=white)](#stack-verified-on-this-ubuntu-22045-machine)
+[![GTK4 / libadwaita](https://img.shields.io/badge/GTK4-libadwaita-4A86CF)](https://gnome.pages.gitlab.gnome.org/libadwaita/)
+[![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](LICENSE)
+
+![Stand With Israel](img/IStandWithIsrael.png)
+
+## Hire me
+
+Please send [email](mailto:info@kingdavidconsulting.com) if you consider to **hire me**.
+
+[![buymeacoffee](https://www.buymeacoffee.com/assets/img/custom_images/orange_img.png)](https://www.buymeacoffee.com/vyve0og)
+
+## Give a Star! :star:
+
+If you like or are using this project to learn or start your solution, please give it a star. Thanks!
+
+## About
+
+Headroom scans editor, Electron and browser caches, developer package caches, logs, old snap revisions, Docker leftovers, the Trash and large files. It shows the real on-disk size of each item, previews exactly what would be removed, and cleans only what you select. Root-only actions go through one polkit prompt and a small helper that accepts only a fixed list of action IDs.
 
 Project site: <https://kdcllc.github.io/headroom/>
 
 > **Dry run is on by default.** The whole flow (scan → select → preview → confirm → progress → result) runs without changing anything until you switch off **Dry run** in the header bar.
+
+![Headroom overview](site/screenshots/overview.png)
+
+## Features
+
+- **🔍 Real on-disk sizes**: sizes come from allocated blocks with hard links counted once, so the numbers match what you actually get back.
+- **🧹 66 cleaners, 175 options**: VS Code, Cursor and other Electron apps, browsers, JetBrains, pip/uv/Poetry/npm/Yarn/pnpm/Cargo/Go/Maven/Gradle/NuGet/conda caches, Hugging Face models, logs and the journal, APT, old snap revisions, Docker, Flatpak and the Trash. See [docs/CLEANERS.md](docs/CLEANERS.md).
+- **🚦 Safe / Caution / Advanced ratings**: only Safe items whose app is not running are pre-selected; riskier items need extra confirmation.
+- **👀 Preview before cleaning**: every path, size and date, plus the exact command line of any tool command. Search it, untick rows and export the list.
+- **🛡️ Allow-list and deny-list safety**: deletion only below known cache roots; your keys, keyrings, browser profiles, editor settings and documents are never touched.
+- **🔗 No symlink following**: removal is fd-based with `O_NOFOLLOW`, and each entry is re-checked at delete time.
+- **🏃 Running-app detection**: items belonging to a running app are held back; Headroom never kills processes.
+- **🗑️ Trash with Undo**: Downloads, large files and project junk go to the Trash; permanent deletion is a separate, confirmed action.
+- **🔐 One password prompt**: all root actions run through a single `pkexec` call to a stdlib-only helper that accepts fixed action IDs, never paths.
+- **📦 Large files, project junk and Downloads finders**: find `node_modules`, build outputs and big files in the folders you choose.
+- **🧩 Custom cleaners**: add your own JSON cleaners under `~/.config/headroom/cleaners.d/`.
+- **❓ Built-in help**: press F1 for searchable help on the page you're on, and Ctrl+? for keyboard shortcuts.
+- **📝 Logs of every run**: one JSONL record per path or command.
+- **🪶 No extra dependencies**: Python standard library plus GI from apt. No pip, no PPAs.
+
+## Table of contents
+
+- [Hire me](#hire-me)
+- [Give a Star!](#give-a-star-star)
+- [About](#about)
+- [Screenshots](#screenshots)
+- [Quick start](#quick-start)
+- [Defaults chosen for this build](#defaults-chosen-for-this-build)
+- [Install](#install)
+- [Stack](#stack-verified-on-this-ubuntu-22045-machine)
+- [Uninstall](#uninstall)
+- [Using it](#using-it)
+- [Ratings](#ratings)
+- [Safety model](#safety-model)
+- [Adding a custom cleaner](#adding-a-custom-cleaner)
+- [Architecture](#architecture)
+- [Development](#development)
+- [Releases](#releases)
+- [Why not Flatpak or Snap](#why-not-flatpak-or-snap)
+- [Deviations from the spec](#deviations-from-the-spec-all-on-the-safe-side)
+- [What was verified (and what wasn't)](#what-was-verified-and-what-wasnt)
+- [Contributing](#contributing)
+- [License](#license)
+
+## Screenshots
+
+Screenshots are generated from a fictional demo machine (`make screenshots`), so no real paths or sizes appear.
+
+| Category view | Preview |
+|---|---|
+| ![Category view](site/screenshots/category.png) | ![Preview](site/screenshots/preview.png) |
+| **Downloads** | **Project junk** |
+| ![Downloads](site/screenshots/downloads.png) | ![Project junk](site/screenshots/junk.png) |
+
+## Quick start
+
+```sh
+wget https://github.com/kdcllc/headroom/releases/latest/download/headroom_latest_all.deb
+sudo apt install ./headroom_latest_all.deb
+headroom
+```
+
+Press **F5** to scan, review the pre-selected Safe items, open **Preview…**, then switch off **Dry run** and press **Clean…** when you are sure.
 
 ## Defaults chosen for this build
 
@@ -88,6 +175,16 @@ The app uses only the standard library plus GI; running processes are found by r
 - In libadwaita 1.1, row titles and subtitles are always parsed as Pango markup (there is no `use-markup` property yet), so all row text is escaped.
 - `Adw.Toast` has no `button-clicked` signal in 1.1, so Undo uses an action (`win.undo-trash`).
 
+## Uninstall
+
+```sh
+sudo apt remove headroom          # .deb install
+make uninstall-user               # per-user install
+sudo make uninstall-helper        # helper installed from a checkout
+```
+
+Your settings and logs stay in `~/.config/headroom/` and `$XDG_STATE_HOME/headroom/`; delete those folders to remove them too.
+
 ## Using it
 
 1. **Scan** (F5). Scanning runs on worker threads, and rows appear per app as each app finishes.
@@ -103,6 +200,7 @@ The app uses only the standard library plus GI; running processes are found by r
 6. If an affected app is running, you choose *Retry* or *Skip these items*. The app never kills processes.
 7. The progress page has a Cancel button that stops after the current item. The result page shows both the sum of item sizes and the change in free space, plus ✓/⚠/✗ per item and **View log**. Trashed files get an **Undo** toast after you press **Done**; the result title reads “Moved … to the Trash”, and “Permanent deletions cannot be undone” appears only when something was permanently deleted.
 8. **Scan system items (requires password)** on the Overview measures root-only locations. The app never asks for a password at startup.
+9. **Help** (F1, or *Help* in the main menu) opens a searchable help window on the topic for the page you are on: getting started, scanning, ratings, preview, cleaning, dry run, system items, the finders, Trash and Undo, what is never touched, preferences, custom cleaners, logs and troubleshooting. **Keyboard Shortcuts** (Ctrl+?) lists every shortcut.
 
 ## Ratings
 
@@ -162,38 +260,56 @@ Two config keys in `~/.config/headroom/config.json` matter for user files: `larg
 
 ## Architecture
 
+A modular monolith in four layers, plus the root helper as a separate program ([ADR 0001](design/adr/0001-architecture.md)). Imports only point inward; `make design` and CI enforce it with import-linter contracts, so `domain` and `application` can never import GTK or `subprocess`.
+
 ```
 headroom/
-  __main__.py, app.py, i18n.py
-  core/   (toolkit-free; all unit-tested with plain pytest)
-    paths.py      allow/deny lists, is_within, SafetyPolicy
-    registry.py   JSON loading, templates, validation, Electron auto-discovery
-    scanner.py    du-style sizing, symlink-safe glob, option -> rows (thread pool)
-    selectors.py  stale workspaces, superseded extensions, versions, ELF core, …
-    deleter.py    fd-based delete / trash / truncate, dry-run, cancel, report
-    planner.py    selection -> CleanPlan, preview rows, export
-    commands.py   allow-listed tool commands + size probes
-    privileged.py pkexec bridge (one prompt), helper ownership check
-    parsers.py    snap / apt / journalctl / docker / flatpak output parsers
-    procs.py      running-app detection from /proc (comm, exe, cmdline, cgroup, SingletonLock)
-    largefiles.py large files, project junk, Downloads
-    trash.py      freedesktop Trash (Gio when available) + restore
-    config.py, log.py, models.py
-  ui/     window, category_view, overview, preview_dialog, confirm, progress_view,
-          largefiles_view, preferences, util, style.css
-helper/headroom-helper     root helper (stdlib only)
-data/cleaners/*.json            the registry (+ _templates/)
+  __main__.py, i18n.py      entry point; gettext (shared by every layer)
+  domain/          pure rules and data: no GTK, no subprocess, no writes (pyright strict)
+    models.py        cleaner definitions, scan results, plans, reports
+    paths.py         allow/deny lists, is_within, SafetyPolicy (read-only path resolution)
+    ratings.py       pre-selection and visibility rules
+    planner.py       selection -> CleanPlan, preview rows, export
+    command_specs.py the allow-listed tool commands (data)
+    parsers.py       snap / apt / journalctl / docker / flatpak output parsers
+    errors.py        HelperError, AuthCancelled
+    help.py          in-app help topics, F1 page mapping, keyboard shortcuts
+  application/     use cases; imports domain only (pyright strict)
+    ports.py         Backend, ConfigStore, RegistryView: what the app needs from the system
+    session.py       CleanSession: scan, select, plan, running-app guard, clean, rescan, undo
+  infrastructure/  adapters to the OS
+    backend.py       SystemBackend: the Backend port on the real machine
+    registry.py      JSON loading, templates, validation, Electron auto-discovery
+    scanner.py       du-style sizing, symlink-safe glob, option -> rows (thread pool)
+    selectors.py     stale workspaces, superseded extensions, versions, ELF core, …
+    deleter.py       fd-based delete / trash / truncate, dry-run, cancel, report
+    commands.py      runs allow-listed tool commands + size probes
+    privileged.py    pkexec bridge (one prompt), helper ownership check
+    procs.py         running-app detection from /proc (comm, exe, cmdline, cgroup, SingletonLock)
+    largefiles.py    large files, project junk, Downloads
+    trash.py         freedesktop Trash (Gio when available) + restore
+    config.py, log.py, disk.py
+  interfaces/
+    app.py           Adw.Application; composition root (SystemBackend -> MainWindow -> CleanSession)
+    gtk/             window, category_view, overview, preview_dialog, confirm, progress_view,
+                     help_window, largefiles_view, preferences, util, style.css
+helper/headroom-helper     root helper (stdlib only; its action ids and limits are checked
+                           against the registry by tests/test_helper_contract.py)
+data/cleaners/*.json       the registry (+ _templates/)
 ```
+
+The main window only binds widgets to `CleanSession`; the whole clean flow is unit-tested without a display in `tests/test_session.py`, using a fake `Backend`.
 
 Threading: workers never touch GTK. Results go to the main loop with `GLib.idle_add(…)` returning `GLib.SOURCE_REMOVE`. Progress updates are throttled to about 10 per second, and cancellation uses a `threading.Event`.
 
 ## Development
 
 ```sh
-make venv        # uv venv on /usr/bin/python3 with --system-site-packages (sees apt's gi) + pytest, ruff
-make test        # 386 unit tests (no GTK needed)
-make test-ui     # 49 GUI tests under xvfb (GDK_BACKEND=x11)
+make venv        # uv venv on /usr/bin/python3 with --system-site-packages (sees apt's gi) + pytest, ruff, pyright, import-linter, vulture
+make test        # 464 unit tests (no GTK needed)
+make test-ui     # 55 GUI tests under xvfb (GDK_BACKEND=x11)
 make lint        # ruff + desktop-file-validate + appstreamcli
+make design      # design gate: pyright, import-linter layer contracts, layout, dead code
 make docs        # regenerate docs/CLEANERS.md
 make screenshots # regenerate site/screenshots from a fictional demo machine (needs xvfb, imagemagick)
 make pot         # needs gettext: xgettext -> po/headroom.pot
@@ -240,14 +356,14 @@ Headroom has to read and delete other apps' data across `$HOME`, call host tools
 14. **Snap Code config root** is `~/snap/code/current/.config/Code` only; old revisions' config is still offered wholesale via `snap_revisions`.
 15. **The helper never reads `PKEXEC_UID`**, because every target is a fixed system path.
 16. **Widgets outside the spec §2 allow-list** are basic GTK 4.6 widgets or named elsewhere in the spec §5. This includes `Gtk.TreeExpander`, used by the grouped Preview.
-17. **`core/trash.py` lazily imports `Gio`/`GLib`** (no Gtk/Adw) for `Gio.File.trash`, with a pure-Python fallback.
+17. **`infrastructure/trash.py` lazily imports `Gio`/`GLib`** (no Gtk/Adw) for `Gio.File.trash`, with a pure-Python fallback.
 18. **Desktop entry** has all nine spec keys plus a harmless extra `GenericName`.
 19. **Timeshift summary** shows snapshot count, backup device and (when printed) free space, but not snapshot size: `timeshift --list` prints no sizes.
 
 ## What was verified (and what wasn't)
 
 **Verified by running, on this Ubuntu 22.04.5 machine:**
-- 386 unit tests and 49 GUI tests (Xvfb, X11) pass. ruff is clean, `desktop-file-validate` reports only a hint about the spec's `Categories` line, and `appstreamcli validate` passes.
+- 464 unit tests and 55 GUI tests (Xvfb, X11) pass. ruff is clean, `desktop-file-validate` reports only a hint about the spec's `Categories` line, and `appstreamcli validate` passes.
 - A read-only scan of a real developer home took about 30 s and found, for example, 22 GB of uv cache, 20 GB of pip cache, 16 GB of Docker build cache, a 26 GB old VS Code Insiders snap revision, and a 22.7 GB Cursor `globalStorage` (report-only).
 - A full UI flow in a throwaway `$HOME`:
   - Dry run changed nothing.
@@ -263,3 +379,17 @@ Headroom has to read and delete other apps' data across `$HOME`, call host tools
 - **A Wayland session.** Only X11 was tested, via Xvfb.
 - **Translations.** No `.po` files yet, and `make pot` needs gettext, which isn't installed on this host, so no `.pot` was produced.
 - **Paths for apps not installed here.** These are Slack, Discord, Teams, Obsidian, Postman, Element, Mattermost, Notion, Spotify, Edge, Chromium, the VS Code snap and Flatpak variants, VSCodium, JetBrains, Android, Unity, Homebrew, conda, Timeshift and Flatpak itself. They follow the documented layouts in the spec, but nothing here confirmed them on disk.
+
+## Contributing
+
+Issues and pull requests are welcome. Before opening a PR:
+
+1. Run `make lint`, `make test` and `make test-ui` (see [Development](#development) and [TESTING.md](TESTING.md)).
+2. Run `make docs` if you changed anything under `data/cleaners/`.
+3. Keep every new cleaner on the safe side: allow-listed roots only, a rating that matches the real side effects, and a test for it.
+
+Merged pull requests publish a release automatically (see [Releases](#releases)).
+
+## License
+
+Headroom is licensed under the [GNU General Public License v3.0 or later](LICENSE).
