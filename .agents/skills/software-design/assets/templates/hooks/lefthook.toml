@@ -1,0 +1,2 @@
+[pre-push.commands.software-design]
+run = "g=\"{{GATE}}\"; [ -f \"$g\" ] || exit 0; exec \"$g\" --scope full --harness git"

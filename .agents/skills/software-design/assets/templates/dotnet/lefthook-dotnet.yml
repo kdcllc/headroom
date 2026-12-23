@@ -1,0 +1,6 @@
+# Merge into lefthook.yml (the gate itself is already wired by the hooks template).
+pre-commit:
+  commands:
+    dotnet-format:
+      glob: "*.cs"
+      run: dotnet format --no-restore --verify-no-changes --include {staged_files}

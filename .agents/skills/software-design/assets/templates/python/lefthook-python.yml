@@ -1,0 +1,12 @@
+# software-design Python jobs. Merge into lefthook.yml (the install prints a merge hint when it differs).
+# The lean profile already runs the gate on pre-push; add these only for faster stack-specific feedback.
+pre-commit:
+  commands:
+    software-design-python:
+      glob: "*.{py,pyi}"
+      run: ruff format {staged_files} && ruff check --fix {staged_files} && pyright {staged_files}
+      stage_fixed: true
+pre-push:
+  commands:
+    software-design-architecture:
+      run: lint-imports --no-cache

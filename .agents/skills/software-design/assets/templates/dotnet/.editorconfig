@@ -1,0 +1,54 @@
+# software-design fragment: merge into an existing .editorconfig, do not duplicate sections.
+root = true
+
+[*.cs]
+indent_style = space
+indent_size = 4
+insert_final_newline = true
+
+# Dead code: IDE analyzers run in build because EnforceCodeStyleInBuild is on.
+# IDE0051 unused private member, IDE0052 private member assigned but never read.
+dotnet_diagnostic.IDE0051.severity = warning
+dotnet_diagnostic.IDE0052.severity = warning
+
+# Naming. The naming rules below carry severity warning; the IDE1006 line is what makes the
+# build report them (EnforceCodeStyleInBuild is on in Directory.Build.props).
+dotnet_diagnostic.IDE1006.severity = warning
+# Interfaces: I-prefixed PascalCase.
+dotnet_naming_rule.interfaces_begin_with_i.symbols = sd_interfaces
+dotnet_naming_rule.interfaces_begin_with_i.style = sd_prefix_i
+dotnet_naming_rule.interfaces_begin_with_i.severity = warning
+dotnet_naming_symbols.sd_interfaces.applicable_kinds = interface
+dotnet_naming_symbols.sd_interfaces.applicable_accessibilities = *
+dotnet_naming_style.sd_prefix_i.required_prefix = I
+dotnet_naming_style.sd_prefix_i.capitalization = pascal_case
+
+# Types, methods, properties, events and public members: PascalCase.
+dotnet_naming_rule.types_pascal_case.symbols = sd_types
+dotnet_naming_rule.types_pascal_case.style = sd_pascal_case
+dotnet_naming_rule.types_pascal_case.severity = warning
+dotnet_naming_symbols.sd_types.applicable_kinds = class, struct, enum, delegate
+dotnet_naming_symbols.sd_types.applicable_accessibilities = *
+
+dotnet_naming_rule.members_pascal_case.symbols = sd_members
+dotnet_naming_rule.members_pascal_case.style = sd_pascal_case
+dotnet_naming_rule.members_pascal_case.severity = warning
+dotnet_naming_symbols.sd_members.applicable_kinds = method, property, event, field
+dotnet_naming_symbols.sd_members.applicable_accessibilities = public, internal, protected, protected_internal, private_protected
+dotnet_naming_style.sd_pascal_case.capitalization = pascal_case
+
+# Private fields: _camelCase.
+dotnet_naming_rule.private_fields_underscore_camel.symbols = sd_private_fields
+dotnet_naming_rule.private_fields_underscore_camel.style = sd_underscore_camel
+dotnet_naming_rule.private_fields_underscore_camel.severity = warning
+dotnet_naming_symbols.sd_private_fields.applicable_kinds = field
+dotnet_naming_symbols.sd_private_fields.applicable_accessibilities = private
+dotnet_naming_style.sd_underscore_camel.required_prefix = _
+dotnet_naming_style.sd_underscore_camel.capitalization = camel_case
+
+# Parameters and locals: camelCase.
+dotnet_naming_rule.params_locals_camel_case.symbols = sd_params_locals
+dotnet_naming_rule.params_locals_camel_case.style = sd_camel_case
+dotnet_naming_rule.params_locals_camel_case.severity = warning
+dotnet_naming_symbols.sd_params_locals.applicable_kinds = parameter, local
+dotnet_naming_style.sd_camel_case.capitalization = camel_case

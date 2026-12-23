@@ -1,0 +1,11 @@
+<Project>
+  <!-- software-design: nullable + analyzers for every project below this file. -->
+  <PropertyGroup>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
+    <!-- Warnings are reported by the gate as violations. A project opts in to hard errors with
+         <SdStrict>true</SdStrict>, which keeps brownfield projects building. -->
+    <TreatWarningsAsErrors Condition="'$(SdStrict)' == 'true'">true</TreatWarningsAsErrors>
+  </PropertyGroup>
+</Project>

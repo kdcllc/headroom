@@ -1,0 +1,18 @@
+{
+  "pre-commit": {
+    "commands": {
+      "software-design": {
+        "glob": "*.{py,ts,tsx,js,jsx,mjs,cjs,cs}",
+        "run": "g=\"{{GATE}}\"; [ -f \"$g\" ] || exit 0; exec \"$g\" --scope file --harness git {staged_files}",
+        "stage_fixed": true
+      }
+    }
+  },
+  "pre-push": {
+    "commands": {
+      "software-design": {
+        "run": "g=\"{{GATE}}\"; [ -f \"$g\" ] || exit 0; exec \"$g\" --scope full --harness git"
+      }
+    }
+  }
+}

@@ -36,6 +36,13 @@
       "skillPath": "plugins/python-development/skills/python-testing-patterns/SKILL.md",
       "source": "wshobson/agents",
       "sourceType": "github"
+    },
+    "software-design": {
+      "commit": "bc0c7b6196f969bb6802c5d7f0a8f18de6939aaf",
+      "computedHash": "fda71eebab125667164f9e33de8befa5fe7ea7482845d76253d7ecc3574c4bd5",
+      "skillPath": "skills/software-design/SKILL.md",
+      "source": "kdcllc/skills",
+      "sourceType": "github"
     }
   },
   "version": 2

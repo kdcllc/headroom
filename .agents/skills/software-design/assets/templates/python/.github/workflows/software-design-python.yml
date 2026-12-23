@@ -1,0 +1,14 @@
+# software-design Python job: the same gate as the pre-push hook, on every pull request.
+name: software-design-python
+on: [pull_request]
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-python@v6
+        with: { python-version: "3.12" }
+      - run: pip install ruff pyright import-linter vulture pytest
+      - run: pip install -e .
+      - run: bash "{{GATE}}" --scope full --harness git --stack python

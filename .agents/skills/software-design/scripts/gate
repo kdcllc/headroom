@@ -1,0 +1,401 @@
+#!/usr/bin/env bash
+# software-design gate: fix, then check, for a scope. See references/contract.md sections 2-6.
+#   gate --scope file|closure|full [--harness claude|cursor|copilot|git|none]
+#        [--timeout SECONDS] [--stack S]... [PATH...]
+# Silent on success. Exit 0 clean, 2 violations, 1 infrastructure error (git|none only).
+# Writes no state of its own (temp files live in a private mktemp dir that is removed on exit).
+# Bash 3.2-compatible, POSIX tools only.
+
+SELF="$0"
+case "$SELF" in */*) ;; *) SELF="$(command -v "$SELF")" ;; esac
+SD_SCRIPTS="$(cd "$(dirname "$SELF")" && pwd)"
+SD_GATE_SELF="$SD_SCRIPTS/$(basename "$SELF")"
+# shellcheck source=lib/common.sh
+. "$SD_SCRIPTS/lib/common.sh"
+
+# ---------------------------------------------------------------------------------------------
+# Internal mode: run one adapter (fix, then check, then optional mutation) under a timeout.
+#   gate __adapter STACK SCOPE [PATH...]   (env SD_CHANGED_FILES, SD_MUTATION)
+# ---------------------------------------------------------------------------------------------
+if [ "${1:-}" = "__adapter" ]; then
+  stack="$2"
+  scope="$3"
+  shift 3
+  # reason: library path is resolved at run time
+  # shellcheck disable=SC1090
+  . "$SD_SCRIPTS/stacks/$stack.sh" || exit 1
+  if [ "$scope" != file ]; then
+    set --
+    while IFS= read -r f; do [ -n "$f" ] && [ -e "$f" ] && set -- "$@" "$f"; done <<EOF
+${SD_CHANGED_FILES:-}
+EOF
+    [ "$scope" = full ] && set --
+  fi
+  if declare -F "sd_${stack}_fix" >/dev/null; then
+    "sd_${stack}_fix" "$@" >&2 || exit 1
+  fi
+  check="sd_${stack}_check_${scope}"
+  if ! declare -F "$check" >/dev/null; then
+    echo "adapter $stack lacks $check" >&2
+    exit 1
+  fi
+  if [ "$scope" = file ]; then "$check" "$@"; else "$check"; fi
+  rc=$?
+  if [ "$scope" = full ] && [ "${SD_MUTATION:-}" = 1 ] && [ "$rc" != 1 ] && declare -F "sd_${stack}_mutation" >/dev/null; then
+    "sd_${stack}_mutation"
+    mrc=$?
+    if [ "$mrc" = 2 ]; then rc=2; elif [ "$mrc" = 1 ] && [ "$rc" = 0 ]; then rc=1; fi
+  fi
+  exit "$rc"
+fi
+
+# ---------------------------------------------------------------------------------------------
+# Arguments
+# ---------------------------------------------------------------------------------------------
+SCOPE=""
+HARNESS=none
+TIMEOUT=""
+STACKS=()
+PATHS=()
+ERR=""
+
+usage() {
+  cat <<'EOF'
+usage: scripts/gate --scope file|closure|full [--harness claude|cursor|copilot|git|none]
+                    [--timeout SECONDS] [--stack S]... [PATH...]
+EOF
+}
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --scope | --harness | --timeout | --stack)
+      flag="$1"
+      if [ $# -lt 2 ]; then
+        ERR="${ERR:-missing value for $flag}"
+        shift
+        continue
+      fi
+      val="$2"
+      shift 2
+      case "$flag" in
+        --scope)
+          case "$val" in file | closure | full) SCOPE="$val" ;; *) ERR="${ERR:-bad --scope $val}" ;; esac ;;
+        --harness)
+          case "$val" in claude | cursor | copilot | git | none) HARNESS="$val" ;; *) ERR="${ERR:-bad --harness $val}" ;; esac ;;
+        --timeout)
+          case "$val" in '' | *[!0-9]*) ERR="${ERR:-bad --timeout $val}" ;; *) TIMEOUT="$val" ;; esac ;;
+        --stack)
+          case "$val" in '' | *[!A-Za-z0-9_]*) ERR="${ERR:-bad --stack $val}" ;; *) STACKS[${#STACKS[@]}]="$val" ;; esac ;;
+      esac
+      ;;
+    --)
+      shift
+      while [ $# -gt 0 ]; do PATHS[${#PATHS[@]}]="$1"; shift; done
+      ;;
+    -*)
+      ERR="${ERR:-unknown flag $1}"
+      shift
+      ;;
+    *)
+      PATHS[${#PATHS[@]}]="$1"
+      shift
+      ;;
+  esac
+done
+[ -z "$ERR" ] && [ -z "$SCOPE" ] && ERR="missing --scope"
+
+if [ -n "$ERR" ]; then
+  if sd_is_hook_harness "$HARNESS"; then
+    echo "software-design: skipped $ERR" >&2
+    exit 0
+  fi
+  usage >&2
+  echo "software-design: $ERR" >&2
+  exit 1
+fi
+
+# Caller dedupe (contract section 5): Cursor's native hook runs the gate.
+if [ "$HARNESS" = claude ]; then
+  stdin_text=""
+  if [ ! -t 0 ]; then IFS= read -r -t 1 -d '' stdin_text 2>/dev/null; fi
+  if sd_is_cursor_caller "$stdin_text"; then exit 0; fi
+fi
+
+TMP="$(mktemp -d "${TMPDIR:-/tmp}/sd-gate.XXXXXX")" || {
+  sd_is_hook_harness "$HARNESS" && { echo "software-design: skipped cannot create temp dir" >&2; exit 0; }
+  echo "software-design: cannot create temp dir" >&2
+  exit 1
+}
+trap 'rm -rf "$TMP"' EXIT
+: >"$TMP/viol"
+: >"$TMP/skips"
+SKIPS=""
+
+add_skip() { # stack reason
+  local e
+  if [ -n "$1" ]; then e="$1: $2"; else e="$2"; fi
+  if [ -z "$SKIPS" ]; then SKIPS="$e"; else SKIPS="$SKIPS; $e"; fi
+}
+
+# ---------------------------------------------------------------------------------------------
+# Repository context
+# ---------------------------------------------------------------------------------------------
+IN_GIT=0
+PREFIX=""
+if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  IN_GIT=1
+  PREFIX="$(git rev-parse --show-prefix 2>/dev/null)"
+  TOP="$(git rev-parse --show-toplevel 2>/dev/null)"
+  [ -n "$TOP" ] && cd "$TOP" || true
+  HAS_HEAD=0
+  git rev-parse --verify -q HEAD >/dev/null 2>&1 && HAS_HEAD=1
+fi
+
+git_changed() { # tracked changes vs HEAD (staged + unstaged), repo-relative
+  if [ "$HAS_HEAD" = 1 ]; then
+    git -c core.quotepath=off diff --name-only HEAD 2>/dev/null
+  else
+    git -c core.quotepath=off diff --name-only --cached 2>/dev/null
+    git -c core.quotepath=off diff --name-only 2>/dev/null
+  fi
+}
+
+norm_path() { # repo-relative with / separators
+  local p="$1"
+  case "$p" in
+    /*) [ -n "${TOP:-}" ] && p="${p#"$TOP"/}" ;;
+    *) p="${p#./}"; [ -n "$PREFIX" ] && p="$PREFIX$p" ;;
+  esac
+  printf '%s' "$p"
+}
+
+FILES=()
+if [ "$SCOPE" = file ]; then
+  if [ ${#PATHS[@]} -gt 0 ]; then
+    for p in "${PATHS[@]}"; do FILES[${#FILES[@]}]="$(norm_path "$p")"; done
+  elif [ "$IN_GIT" = 1 ]; then
+    while IFS= read -r f; do
+      [ -n "$f" ] && [ -e "$f" ] && FILES[${#FILES[@]}]="$f"
+    done <<EOF
+$(git_changed | sort -u)
+EOF
+  else
+    add_skip "" "not a git repo"
+  fi
+else
+  if [ "$IN_GIT" = 1 ]; then
+    SD_CHANGED_FILES="$( { git_changed; git ls-files --others --exclude-standard 2>/dev/null; } | sort -u)"
+    export SD_CHANGED_FILES
+  else
+    SD_CHANGED_FILES=""
+    export SD_CHANGED_FILES
+  fi
+fi
+
+# ---------------------------------------------------------------------------------------------
+# Stack selection
+# ---------------------------------------------------------------------------------------------
+SEL=()
+if [ ${#STACKS[@]} -gt 0 ]; then
+  SEL=("${STACKS[@]}")
+elif [ -x "$SD_SCRIPTS/detect.sh" ] || [ -f "$SD_SCRIPTS/detect.sh" ]; then
+  det="$(bash "$SD_SCRIPTS/detect.sh" . 2>/dev/null | sed -n 's/.*"stacks":\[\([^]]*\)\].*/\1/p' | tr -d '" ' | tr ',' ' ')"
+  for s in $det; do SEL[${#SEL[@]}]="$s"; done
+fi
+
+# ---------------------------------------------------------------------------------------------
+# Run units
+# ---------------------------------------------------------------------------------------------
+UNIT=0
+HAVE2=0
+BASE_STACK=""
+FILTER_DROPPED=0
+FILTER_KEPT=0
+
+baselined() { # stack -> 0 when design/baseline records it (same test as ratchet.sh)
+  local f
+  [ -f "design/baseline/$1.baselined" ] && return 0
+  for f in design/baseline/"$1"-*.txt; do [ -f "$f" ] && return 0; done
+  return 1
+}
+
+# filter_baselined STACK IN OUT: copy IN to OUT without lines whose key is in the baseline.
+# Key = sd_fingerprint_normalize output minus its tool field; baseline lines minus their tool field.
+# One pass per unit: every input line is tagged with its number (tag = digits + \001 ahead of the
+# path), the tagged text goes through one sd_fingerprint_normalize, and one awk join drops the
+# lines whose untagged key is in the baseline. Lines that normalise to no key are always kept.
+filter_baselined() {
+  local stack="$1" in="$2" out="$3" f counts
+  FILTER_DROPPED=0
+  FILTER_KEPT=0
+  : >"$out"
+  : >"$TMP/bl.keys"
+  for f in design/baseline/"$stack"-*.txt; do
+    [ -f "$f" ] && sed -e 's/^[^|]*|//' "$f" >>"$TMP/bl.keys"
+  done
+  LC_ALL=C awk '{ printf "%d\001%s\n", NR, $0 }' "$in" | sd_fingerprint_normalize k >"$TMP/in.norm"
+  counts="$(out="$out" LC_ALL=C awk '
+    FILENAME == ARGV[1] { bl[$0] = 1; next }
+    FILENAME == ARGV[2] {
+      k = substr($0, 3)
+      t = index(k, "\001")
+      if (t == 0) next
+      j = t - 1
+      while (j > 0 && substr(k, j, 1) ~ /[0-9]/) j--
+      n = substr(k, j + 1, t - j - 1)
+      key = substr(k, 1, j) substr(k, t + 1)
+      if (key in bl) drop[n] = 1
+      next
+    }
+    {
+      if (FNR in drop) dropped++
+      else { print > ENVIRON["out"]; kept++ }
+    }
+    END { printf "%d %d\n", dropped, kept }
+  ' "$TMP/bl.keys" "$TMP/in.norm" "$in")"
+  FILTER_DROPPED="${counts% *}"
+  FILTER_KEPT="${counts#* }"
+  : >>"$out"
+}
+
+# strip_unit_prefix UNIT REASON: drop a leading "UNIT: " so a notice never doubles the unit name.
+strip_unit_prefix() {
+  case "$2" in "$1: "*) printf '%s' "${2#"$1: "}" ;; *) printf '%s' "$2" ;; esac
+}
+
+run_unit() { # name timeout cmd...
+  local name="$1" secs="$2" out err rc reason r kept skipped=0
+  shift 2
+  UNIT=$((UNIT + 1))
+  out="$TMP/u$UNIT.out"
+  err="$TMP/u$UNIT.err"
+  kept="$TMP/u$UNIT.kept"
+  sd_timeout "$secs" "$@" >"$out" 2>"$err" </dev/null
+  rc=$?
+  case "$rc" in
+    0) ;;
+    2)
+      # stderr lines `software-design: skipped <reason>` from the adapter become skip entries
+      while IFS= read -r r || [ -n "$r" ]; do
+        case "$r" in
+          "software-design: skipped "*)
+            r="$(strip_unit_prefix "$name" "${r#software-design: skipped }")"
+            if [ -n "$r" ]; then add_skip "$name" "$r"; skipped=1; fi
+            ;;
+        esac
+      done <"$err"
+      # skip-only exit 2 (skip line, empty stdout): a skip, not an empty violation list
+      if [ "$skipped" -eq 1 ] && [ ! -s "$out" ]; then return 0; fi
+      if [ -n "$BASE_STACK" ] && baselined "$BASE_STACK"; then
+        filter_baselined "$BASE_STACK" "$out" "$kept"
+        if [ "$FILTER_DROPPED" -gt 0 ] && [ "$FILTER_KEPT" -eq 0 ]; then
+          # all lines were baselined: clean, unless the unit also reported an infrastructure reason
+          return 0
+        fi
+        cat "$kept" >>"$TMP/viol"
+      else
+        cat "$out" >>"$TMP/viol"
+      fi
+      HAVE2=1
+      ;;
+    *)
+      if [ "$rc" = 124 ]; then
+        reason="timeout after ${secs}s"
+        if [ -n "$BASE_STACK" ] && baselined "$BASE_STACK"; then
+          filter_baselined "$BASE_STACK" "$out" "$kept"
+          [ -s "$kept" ] && HAVE2=1
+          cat "$kept" >>"$TMP/viol"
+        else
+          [ -s "$out" ] && HAVE2=1
+          cat "$out" >>"$TMP/viol"
+        fi
+      else
+        reason="$(sed -e 's/^software-design: skipped //' "$err" | awk 'NF { l = $0 } END { print l }')"
+        reason="$(strip_unit_prefix "$name" "$reason")"
+        [ -z "$reason" ] && reason="infrastructure error (exit $rc)"
+      fi
+      add_skip "$name" "$reason"
+      ;;
+  esac
+}
+
+default_timeout() {
+  if [ -n "$TIMEOUT" ]; then printf '%s' "$TIMEOUT"; return; fi
+  case "$SCOPE" in file) printf 60 ;; closure) printf 600 ;; esac
+}
+T="$(default_timeout)"
+
+applies() { # stack paths... -> 0 when the adapter accepts the files in scope
+  local s="$1"
+  shift
+  [ -f "$SD_SCRIPTS/stacks/$s.sh" ] || return 0 # missing adapter surfaces as an infra notice
+  (
+    # reason: library path is resolved at run time
+    # shellcheck disable=SC1090
+    . "$SD_SCRIPTS/stacks/$s.sh" 2>/dev/null || exit 0
+    declare -F "sd_${s}_applies" >/dev/null || exit 0
+    "sd_${s}_applies" "$@"
+  ) >/dev/null 2>&1
+}
+
+SKIP_ALL=0
+[ "$SCOPE" = file ] && [ ${#FILES[@]} -eq 0 ] && SKIP_ALL=1
+
+if [ -z "$SKIPS" ] && [ "$SKIP_ALL" = 0 ]; then
+  for s in "${SEL[@]}"; do
+    if [ ! -f "$SD_SCRIPTS/stacks/$s.sh" ]; then
+      add_skip "$s" "no adapter for $s"
+      continue
+    fi
+    if [ "$SCOPE" = file ] && ! applies "$s" "${FILES[@]}"; then continue; fi
+    BASE_STACK="$s"
+    run_unit "$s" "$T" bash "$SD_GATE_SELF" __adapter "$s" "$SCOPE" "${FILES[@]}"
+    BASE_STACK=""
+  done
+
+  if [ "$SCOPE" = closure ] || [ "$SCOPE" = full ]; then
+    if [ -f "$SD_SCRIPTS/diff-guard.sh" ]; then
+      run_unit diff-guard "$T" bash "$SD_SCRIPTS/diff-guard.sh"
+    fi
+  fi
+  if [ "$SCOPE" = full ] && [ -d design/baseline ] && [ -f "$SD_SCRIPTS/ratchet.sh" ]; then
+    run_unit ratchet "$T" bash "$SD_SCRIPTS/ratchet.sh"
+  fi
+  # layout unit (contract section 3): runs in every scope, only when design/layout.txt exists.
+  # --stack reaches layout.sh only when the user gave it explicitly, not for detected stacks.
+  if [ -f design/layout.txt ] && [ -f "$SD_SCRIPTS/layout.sh" ]; then
+    LAYOUT_ARGS=()
+    if [ ${#STACKS[@]} -gt 0 ]; then
+      lst=""
+      for s in "${STACKS[@]}"; do lst="$lst${lst:+,}$s"; done
+      LAYOUT_ARGS=(--stack "$lst")
+    fi
+    BASE_STACK=layout
+    run_unit layout "$T" bash "$SD_SCRIPTS/layout.sh" check --scope "$SCOPE" ${LAYOUT_ARGS[@]+"${LAYOUT_ARGS[@]}"} ${FILES[@]+"${FILES[@]}"}
+    BASE_STACK=""
+  fi
+fi
+
+# ---------------------------------------------------------------------------------------------
+# Report (contract section 3 precedence, section 4 output)
+# ---------------------------------------------------------------------------------------------
+rerun="scripts/gate --scope $SCOPE --harness $HARNESS"
+[ -n "$TIMEOUT" ] && rerun="$rerun --timeout $TIMEOUT"
+if [ ${#STACKS[@]} -gt 0 ]; then for s in "${STACKS[@]}"; do rerun="$rerun --stack $s"; done; fi
+if [ "$SCOPE" = file ] && [ ${#PATHS[@]} -gt 0 ]; then for p in "${PATHS[@]}"; do rerun="$rerun $(printf %q "$p")"; done; fi
+
+notice=""
+[ -n "$SKIPS" ] && notice="software-design: skipped $SKIPS"
+
+# Violations present (a timed-out adapter's kept lines count too).
+if [ "$HAVE2" = 1 ]; then
+  [ -n "$notice" ] && sd_emit_notice "$HARNESS" "$notice"
+  sd_trim "$rerun" <"$TMP/viol" | sd_emit_violations "$HARNESS"
+  exit 2
+fi
+if [ -n "$notice" ]; then
+  sd_emit_notice "$HARNESS" "$notice"
+  sd_is_hook_harness "$HARNESS" && exit 0
+  exit 1
+fi
+exit 0

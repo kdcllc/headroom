@@ -1,0 +1,21 @@
+# software-design architecture fitness (import-linter). Rename `app` to your top-level package and
+# the layer names to your layout; for a src/ layout keep the package name only (the gate adds src to
+# the path). Four layers: domain imports no other layer; application imports only domain; infrastructure
+# and interfaces are siblings above application that may import it, domain and each other.
+#
+# Brownfield ratchet: list every existing violation under ignore_imports so only NEW ones fail, then
+# delete lines as you fix them. unmatched_ignore_imports_alerting = error makes a fixed import
+# that is still listed fail the run, so the list can only shrink.
+[importlinter]
+root_package = app
+
+[importlinter:contract:layers]
+name = Layered architecture (infrastructure | interfaces -> application -> domain)
+type = layers
+layers =
+    app.infrastructure : app.interfaces
+    app.application
+    app.domain
+# ignore_imports =
+#     app.domain.legacy -> app.infrastructure.db
+unmatched_ignore_imports_alerting = error

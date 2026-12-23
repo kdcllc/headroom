@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "hooks": {
+    "agentStop": [
+      {
+        "type": "command",
+        "bash": "g=\"{{GATE}}\"; [ -f \"$g\" ] || exit 0; \"$g\" --scope closure --harness copilot; exit 0",
+        "timeoutSec": 600
+      }
+    ]
+  }
+}
