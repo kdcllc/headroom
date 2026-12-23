@@ -120,7 +120,7 @@ class FinderPage(Gtk.Box):
         self.append(scroller)
 
         bar = Gtk.Box(spacing=8)
-        self.status = Gtk.Label(xalign=0, hexpand=True, ellipsize=Pango.EllipsizeMode.MIDDLE)
+        self.status = Gtk.Label(xalign=0, hexpand=True, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR)
         bar.append(self.status)
         self.open_btn = Gtk.Button(label=_("Open folder"))
         self.open_btn.connect("clicked", lambda *_a: self._open_folder())
@@ -333,6 +333,7 @@ class FinderPage(Gtk.Box):
             self.window.clean_plan(plan, policy=self.policy, after=self._after_clean,
                                    permanent=permanent)
         if permanent:
+            self.window._dismiss_toasts()
             confirm_clean(self.window, plan, run)  # explicit, confirmed permanent delete
         else:
             run()  # reversible: Undo toast afterwards

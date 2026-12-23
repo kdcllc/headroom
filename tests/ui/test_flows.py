@@ -268,3 +268,189 @@ def test_second_launch_is_handled_by_the_running_instance(tmp_path):
     assert out["second_rc"] == 0 and out["primary_rc"] == 0
     # two activations, both executed by the one running (primary) process
     assert out["lines"] == [str(out["primary_pid"])] * 2
+
+
+# ------------------------------------------------ task 17c: delete wording, results after Trash, stale toasts
+def _wording_plan(home, *, user_delete=0, user_trash=0, cache_delete=0, rating="caution"):
+    """A non-dry-run plan with the given numbers of entries per kind (fake HOME, nothing is touched)."""
+    from headroom.core.models import CleanerDef, CleanPlan, Entry, Option, PlanItem, ScanResult
+    items = []
+    for cat, key, action, n in (("Finder", "w.user", "delete", user_delete),
+                                ("Finder", "w.trash", "trash", user_trash),
+                                ("test-only", "w.cache", "delete", cache_delete)):
+        if not n:
+            continue
+        opt = Option(id=key, label=key, description="", rating=rating)
+        c = CleanerDef(id=key, label=key, category=cat, options=[opt])
+        root = os.path.join(home, "w-" + key)
+        entries = [Entry(path=f"{root}/f{i}", root=root, kind="file", size=1000, action=action)
+                   for i in range(n)]
+        res = ScanResult(key=key, option=opt, cleaner=c, label=key, size=1000 * n)
+        items.append(PlanItem(res, entries, [], []))
+    return CleanPlan(items, dry_run=False)
+
+
+def _confirm_texts(win, plan):
+    """(body, checkbox labels, Delete button) of confirm_clean for *plan*; the dialog is cancelled."""
+    from headroom.ui.confirm import confirm_clean
+    ran = []
+    dlg = confirm_clean(win, plan, lambda: ran.append(1))
+    pump(0.2)
+    body = dlg.get_property("secondary-text")
+    boxes = [b.get_label() for b in _buttons(dlg) if isinstance(b, Gtk.CheckButton)]
+    go = next(b for b in _buttons(dlg) if isinstance(b, Gtk.Button) and b.get_label() == "Delete")
+    sensitive_before = go.get_sensitive()
+    for b in _buttons(dlg):
+        if isinstance(b, Gtk.CheckButton):
+            b.set_active(True)
+    sensitive_after = go.get_sensitive()
+    dlg.response(Gtk.ResponseType.CANCEL)
+    pump(0.2)
+    assert not ran
+    return body, boxes, (sensitive_before, sensitive_after)
+
+
+CACHE_LINE = "Deleted caches cannot be restored."
+CACHE_BOX = "I understand these items will be rebuilt/re-downloaded or reset state"
+FILES_LINE = "permanently deleted and cannot be recovered"
+FILES_BOX = "I understand these files will be permanently deleted"
+
+
+def test_confirm_wording_cache_only_is_unchanged(app):
+    body, boxes, gate = _confirm_texts(app.window, _wording_plan(app.home, cache_delete=2))
+    assert CACHE_LINE in body and FILES_LINE not in body
+    assert boxes == [CACHE_BOX] and gate == (False, True)
+
+
+def test_confirm_wording_user_files_permanent_delete(app):
+    body, boxes, gate = _confirm_texts(app.window, _wording_plan(app.home, user_delete=3))
+    assert "3 files (3.0\u00a0kB) will be permanently deleted and cannot be recovered." in body
+    assert CACHE_LINE not in body
+    assert boxes == [FILES_BOX] and gate == (False, True)
+    body, boxes, _gate = _confirm_texts(app.window, _wording_plan(app.home, user_delete=1, rating="safe"))
+    assert "1 file (1.0\u00a0kB)" in body and boxes == [FILES_BOX]   # even a safe-rated plan needs the box
+
+
+def test_confirm_wording_mixed_plan_keeps_both(app):
+    body, boxes, gate = _confirm_texts(app.window, _wording_plan(app.home, user_delete=2, cache_delete=1))
+    assert CACHE_LINE in body and "2 files" in body and FILES_LINE in body
+    assert sorted(boxes) == sorted([CACHE_BOX, FILES_BOX]) and gate == (False, True)
+
+
+def test_confirm_wording_trash_moves_keep_todays_text(app):
+    body, boxes, _gate = _confirm_texts(app.window, _wording_plan(app.home, user_trash=2))
+    assert "2 user files will be moved to the Trash." in body
+    assert CACHE_LINE in body and FILES_LINE not in body and boxes == [CACHE_BOX]
+    body, boxes, _gate = _confirm_texts(app.window, _wording_plan(app.home, user_trash=1, user_delete=1))
+    assert "moved to the Trash" in body and FILES_LINE in body and boxes == [FILES_BOX]
+
+
+def _report(plan, trashed_keys):
+    """A finished report for *plan*: items in *trashed_keys* were moved to a fake Trash, the rest deleted."""
+    from headroom.core.models import CleanReport, ItemResult
+    rep = CleanReport(dry_run=False)
+    for it in plan.items:
+        rep.items.append(ItemResult(key=it.result.key, label=it.result.label, freed=it.size, deleted=len(it.entries)))
+        if it.result.key in trashed_keys:
+            rep.trashed += [(e.path, "/fake-trash/" + os.path.basename(e.path)) for e in it.entries]
+    return rep
+
+
+def _rows(win):
+    out, row = [], win.result_view.list.get_first_child()
+    while row is not None:
+        out.append(row.get_subtitle())
+        row = row.get_next_sibling()
+    return out
+
+
+def test_result_page_after_trash_move(app):
+    win = app.window
+    plan = _wording_plan(app.home, user_trash=2)
+    win.result_view.show(_report(plan, {"w.trash"}), plan)
+    page = win.result_view.page
+    assert page.get_title().startswith("Moved 2.0") and "to the Trash" in page.get_title()
+    assert "Permanent deletions cannot be undone" not in page.get_description()
+    assert _rows(win) == ["moved to Trash"]
+
+
+def test_result_page_mixed_and_deleted_runs(app):
+    win = app.window
+    plan = _wording_plan(app.home, user_trash=2, cache_delete=3)
+    win.result_view.show(_report(plan, {"w.trash"}), plan)
+    page = win.result_view.page
+    desc = page.get_description()
+    assert page.get_title().startswith("Freed 5.0")
+    assert "Moved 2.0" in desc and "permanently deleted 3.0" in desc and "Permanent deletions cannot be undone" in desc
+    assert sorted(_rows(win)) == ["done", "moved to Trash"]
+    plan = _wording_plan(app.home, cache_delete=1)
+    win.result_view.show(_report(plan, set()), plan)
+    assert page.get_title().startswith("Freed 1.0") and "Permanent deletions cannot be undone" in page.get_description()
+
+
+def test_finish_toast_after_trash_offers_undo(app):
+    win = app.window
+    win._dismiss_toasts()
+    pump(0.6)
+    plan = _wording_plan(app.home, user_trash=2)
+    win._last_report, win._last_plan, win._return_page = _report(plan, {"w.trash"}), plan, "overview"
+    win._leave_result()
+    pump(0.3)
+    toast = win.live_toasts()[0]
+    assert toast.get_title() == "Moved 2 items to Trash" and toast.get_button_label() == "Undo"
+    win._dismiss_toasts()
+    pump(0.6)
+    plan = _wording_plan(app.home, user_trash=1, cache_delete=1)
+    win._last_report, win._last_plan = _report(plan, {"w.trash"}), plan
+    win._leave_result()
+    pump(0.3)
+    toast = win.live_toasts()[0]
+    assert toast.get_title().startswith("Freed 2.0") and "1 item moved to Trash" in toast.get_title()
+    assert toast.get_button_label() == "Undo"
+    win._dismiss_toasts()
+    pump(0.6)
+
+
+def test_toasts_are_cleared_before_confirm_toggle_and_results(app, monkeypatch):
+    """scan -> page -> Clean (the QA driver sequence) leaves no stale toast and no Adwaita CRITICAL."""
+    from gi.repository import GLib
+    win = app.window
+    msgs = []
+    hid = GLib.log_set_handler("Adwaita", GLib.LogLevelFlags.LEVEL_CRITICAL,
+                               lambda domain, level, msg: msgs.append(msg))
+    was_dry = win.config["dry_run"]
+    try:
+        monkeypatch.setitem(win.config, "dry_run", True)
+        win.dry_toggle.set_active(True)
+        win.start_scan()
+        assert iterate_until(lambda: not win.scanning, 60)
+        win.show_page("Code Editors")                     # straight after the scan toast, no pause
+        pump(0.5)
+        assert win.live_toasts() == []
+        monkeypatch.setattr(win, "_guard", lambda results, then: then(set()))
+        win.toast("old toast over the confirm")
+        pump(0.3)
+        win.on_clean()
+        pump(0.5)
+        assert win.live_toasts() == []                    # opening the confirm cleared it
+        dlg = _dialog_with("Simulate")
+        assert dlg is not None
+        win.toast("old toast over the toggle")
+        pump(0.3)
+        win.dry_toggle.set_active(not win.dry_toggle.get_active())
+        win.dry_toggle.set_active(not win.dry_toggle.get_active())
+        pump(0.5)
+        assert win.live_toasts() == []                    # changing the toggle cleared it
+        next(b for b in _buttons(dlg) if isinstance(b, Gtk.Button) and b.get_label() == "Simulate").emit("clicked")
+        win.toast("old toast over the progress")
+        assert iterate_until(lambda: not win.cleaning, 60)
+        assert win.content.get_visible_child_name() == "result"
+        pump(0.5)
+        assert win.live_toasts() == []                    # the results page shows no old toast
+        win._leave_result()
+        pump(0.5)
+    finally:
+        win.dry_toggle.set_active(was_dry)
+        pump(0.3)
+        GLib.log_remove_handler("Adwaita", hid)
+    assert [m for m in msgs if "AdwToastOverlay" in m] == []

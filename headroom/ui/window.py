@@ -21,7 +21,7 @@ from .confirm import ask, confirm_clean, running_guard
 from .largefiles_view import FinderPage
 from .overview import OverviewPage
 from .preview_dialog import PreviewDialog
-from .progress_view import ProgressView, ResultView
+from .progress_view import ProgressView, ResultView, trash_split
 from .util import Throttle, esc, fmt_size, icon_button, idle, show_error
 
 CATEGORY_INFO = {
@@ -48,6 +48,9 @@ SIDEBAR = (["overview"] + list(CATEGORY_INFO) + ["downloads", "large", "junk"])
 FINDER_INFO = {"downloads": ("folder-download-symbolic", _("Downloads")),
                "large": ("drive-harddisk-symbolic", _("Large Files")),
                "junk": ("folder-templates-symbolic", _("Project Junk"))}
+
+
+TOAST_SETTLE_MS = 300   # libadwaita 1.1 crashes on a toast dismissed before its overlay has really shown it
 
 
 class WorkerBudget:
@@ -101,6 +104,9 @@ class MainWindow(Adw.ApplicationWindow):
         self._skip_cleaners: set[str] = set()
 
         self._toast_head: Adw.Toast | None = None
+        self._toast_settling = False
+        self._toast_live = False       # the overlay has had TOAST_SETTLE_MS to show the head toast
+        self._toast_dismiss_asked = False
         self._toast_pending: list[Adw.Toast] = []
         self.toasts = Adw.ToastOverlay()
         self.set_content(self.toasts)
@@ -333,6 +339,7 @@ class MainWindow(Adw.ApplicationWindow):
         self.config.set("dry_run", btn.get_active())
         self._save_config()
         self.dry_pill.set_visible(btn.get_active())
+        self._dismiss_toasts()  # a toast about the other mode would now be wrong
         self.update_totals()
 
     # -------------------------------------------------------------------- scan
@@ -534,6 +541,7 @@ class MainWindow(Adw.ApplicationWindow):
         if not plan.items:
             self.toast(_("Nothing to clean"))
             return
+        self._dismiss_toasts()  # an old toast (e.g. "Dry run: ...") must not sit over the confirmation
         confirm_clean(self, plan, lambda: self.clean_plan(plan, rescan=True))
 
     # ------------------------------------------------------------------- clean
@@ -569,12 +577,14 @@ class MainWindow(Adw.ApplicationWindow):
     def _on_clean_done(self, report: CleanReport, plan: CleanPlan, after, rescan: bool, policy) -> None:
         self.cleaning = False
         self.sidebar.set_sensitive(True)
-        self.result_view.show(report)
+        self._dismiss_toasts()
+        self.result_view.show(report, plan)
         self.content.set_visible_child_name("result")
         self.overview.refresh_disks()
         if report.trashed:
             self.last_trashed = list(report.trashed)
         self._last_report = report
+        self._last_plan = plan
         if after:
             after(report)
         if report.trash_failed and not report.dry_run:
@@ -639,8 +649,15 @@ class MainWindow(Adw.ApplicationWindow):
         if report.dry_run:
             self.toast(_("Dry run: would free {size}").format(size=fmt_size(report.freed)))
         elif report.trashed:
-            toast = Adw.Toast(title=esc(ngettext("Moved {n} item to Trash", "Moved {n} items to Trash",
-                                                 len(report.trashed)).format(n=len(report.trashed))))
+            trashed_size, deleted_size, _whole = trash_split(report, getattr(self, "_last_plan", None))
+            n = len(report.trashed)
+            if deleted_size == 0:
+                title = ngettext("Moved {n} item to Trash", "Moved {n} items to Trash", n).format(n=n)
+            else:
+                title = ngettext("Freed {size}: {n} item moved to Trash, the rest deleted permanently",
+                                 "Freed {size}: {n} items moved to Trash, the rest deleted permanently",
+                                 n).format(size=fmt_size(report.freed), n=n)
+            toast = Adw.Toast(title=esc(title))
             toast.set_button_label(_("Undo"))
             toast.set_action_name("win.undo-trash")
             toast.set_timeout(10)
@@ -676,22 +693,36 @@ class MainWindow(Adw.ApplicationWindow):
         libadwaita 1.1 crashes when a toast that was queued behind another is dismissed before it
         was ever shown, so at most one toast is ever handed to the overlay.
         """
-        if self._toast_head is None:
+        if self._toast_head is None and not self._toast_settling:
             self._show_toast(toast)
         else:
             self._toast_pending.append(toast)
 
     def _show_toast(self, toast: Adw.Toast) -> None:
         self._toast_head = toast
+        self._toast_live = False
+        self._toast_dismiss_asked = False
         toast.connect("dismissed", self._on_toast_dismissed)
         self.toasts.add_toast(toast)
+        GLib.timeout_add(TOAST_SETTLE_MS, self._toast_shown, toast)
+
+    def _toast_shown(self, toast: Adw.Toast) -> bool:
+        if toast is self._toast_head:
+            self._toast_live = True
+            if self._toast_dismiss_asked:
+                toast.dismiss()
+        return False
 
     def _on_toast_dismissed(self, _toast: Adw.Toast) -> None:
         self._toast_head = None
-        if self._toast_pending:
-            GLib.idle_add(self._promote_toast)  # not while the old toast is still current (libadwaita 1.1)
+        self._toast_live = False
+        # the overlay still holds the old toast until the loop turns (libadwaita 1.1): a toast handed
+        # over now would sit queued behind it, and dismissing it there crashes
+        self._toast_settling = True
+        GLib.idle_add(self._promote_toast)
 
     def _promote_toast(self) -> bool:
+        self._toast_settling = False
         if self._toast_head is None and self._toast_pending:
             self._show_toast(self._toast_pending.pop(0))
         return False
@@ -701,8 +732,12 @@ class MainWindow(Adw.ApplicationWindow):
 
     def _dismiss_toasts(self) -> None:
         self._toast_pending.clear()
-        if self._toast_head is not None:
+        if self._toast_head is None:
+            return
+        if self._toast_live:
             self._toast_head.dismiss()
+        else:
+            self._toast_dismiss_asked = True   # dismissing before the overlay has it is a CRITICAL / crash
 
     def _save_config(self) -> None:
         try:

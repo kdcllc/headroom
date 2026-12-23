@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from collections.abc import Callable
 
 from gi.repository import Adw, Gtk
@@ -9,6 +10,16 @@ from gi.repository import Adw, Gtk
 from ..core.config import BOUNDS, Config
 from ..i18n import _
 from .util import esc, icon_button
+
+
+def display_path(path: str) -> str:
+    """Paths under HOME as ~/…, others absolute (the stored value is untouched)."""
+    home = os.path.expanduser("~").rstrip("/")
+    if path == home:
+        return "~"
+    if home and path.startswith(home + "/"):
+        return "~" + path[len(home):]
+    return path
 
 
 class PreferencesWindow(Adw.PreferencesWindow):
@@ -111,7 +122,7 @@ class PreferencesWindow(Adw.PreferencesWindow):
             group.remove(row)
         group._rows = []
         for path in self.config[key]:
-            row = Adw.ActionRow(title=esc(path))
+            row = Adw.ActionRow(title=esc(display_path(path)))
             rm = icon_button("user-trash-symbolic", _("Remove {path}").format(path=path),
                              valign=Gtk.Align.CENTER)
             rm.add_css_class("flat")

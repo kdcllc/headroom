@@ -628,3 +628,63 @@ def test_dismissing_a_promoted_toast_via_show_page_does_not_crash(app):
     pump(0.6)
     assert win.live_toasts() == []
     win.show_page("overview")
+
+
+# ------------------------------------------------------------ task 17c: QA polish, toast settling
+def test_project_junk_hint_wraps_instead_of_ellipsizing(app):
+    win = app.window
+    win.show_page("junk")
+    pump(0.4)
+    fp = win.finders["junk"]
+    fp.found = []
+    fp._update_status()
+    pump(0.3)
+    text = fp.status.get_label()
+    layout = fp.status.get_layout()
+    assert fp.status.get_wrap() and not layout.is_ellipsized()
+    assert layout.get_text() == text and "Preferences > Paths." in text
+    win.show_page("overview")
+    pump(0.3)
+
+
+def test_preferences_paths_show_home_as_tilde_and_keep_stored_value(app, monkeypatch):
+    from headroom.ui.preferences import PreferencesWindow, display_path
+    win = app.window
+    home = os.path.expanduser("~")
+    assert display_path(home) == "~" and display_path(home + "/proj/a") == "~/proj/a"
+    assert display_path("/opt/other") == "/opt/other" and display_path(home + "x/b") == home + "x/b"
+    stored = ["~/a", home + "/proj/b", "/opt/c"]
+    monkeypatch.setitem(win.config, "project_roots", stored)
+    prefs = PreferencesWindow(win, win.config, lambda: None)
+    try:
+        shown = [r.get_title() for r in prefs.roots_group._rows]
+        assert shown == ["~/a", "~/proj/b", "/opt/c"]
+        assert win.config["project_roots"] == stored
+    finally:
+        prefs.destroy()
+        pump(0.2)
+
+
+def test_toast_added_while_previous_is_settling_waits_its_turn(app):
+    win = app.window
+    win.show_page("overview")
+    pump(0.5)
+    win.toast("A")
+    pump(0.3)
+    win._toast_head.dismiss()
+    assert iterate_until(lambda: win._toast_head is None, 5)
+    win.toast("B")                                  # the overlay still holds A: B must not be handed over
+    assert win._toast_head is None and [t.get_title() for t in win._toast_pending] == ["B"]
+    win.show_page("downloads")                      # clears B without ever dismissing a never-shown toast
+    pump(0.5)
+    assert win.live_toasts() == []
+    for gap in (0, 0.05, 0.1, 0.15, 0.2, 0.3, 0.5):  # a toast dismissed right after it was handed over
+        win.toast("X")
+        win.show_page("downloads")
+        pump(gap)
+        win.toast("Y")
+        win.toast("Z")
+        win.show_page("overview")
+        pump(0.3)
+    pump(1)
+    assert win.live_toasts() == []
