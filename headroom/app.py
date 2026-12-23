@@ -13,6 +13,7 @@ from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402
 
 from . import APP_ID, __version__  # noqa: E402
 from .core.config import Config  # noqa: E402
+from .core.help import SITE_URL  # noqa: E402
 from .i18n import _  # noqa: E402
 
 MIN_GTK = (4, 6)
@@ -40,6 +41,8 @@ class HeadroomApplication(Adw.Application):
         Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), css,
                                                   Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
         for name, cb, accels in (("preferences", self.on_preferences, ["<Primary>comma"]),
+                                 ("help", self.on_help, ["F1"]),
+                                 ("shortcuts", self.on_shortcuts, ["<Primary>question"]),
                                  ("about", self.on_about, []),
                                  ("quit", lambda *_a: self.quit(), ["<Primary>q"])):
             act = Gio.SimpleAction.new(name, None)
@@ -85,6 +88,14 @@ class HeadroomApplication(Adw.Application):
         from .ui.preferences import PreferencesWindow
         PreferencesWindow(self.window, self.config, self.window.on_preferences_changed).present()
 
+    def on_help(self, *_a) -> None:
+        if self.window is not None:
+            self.window.show_help()
+
+    def on_shortcuts(self, *_a) -> None:
+        from .ui.help_window import shortcuts_window
+        shortcuts_window(self.window).present()
+
     def on_about(self, *_a) -> None:
         about = Gtk.AboutDialog(transient_for=self.window, modal=True)
         about.set_program_name(_("Headroom"))
@@ -92,6 +103,8 @@ class HeadroomApplication(Adw.Application):
         about.set_version(__version__)
         about.set_comments(_("Free up disk space safely on Ubuntu 22.04"))
         about.set_license_type(Gtk.License.GPL_3_0)
+        about.set_website(SITE_URL)
+        about.set_website_label(_("Project website"))
         about.set_authors(["kdcllc <info@kingdavidconsulting.com>"])
         about.set_copyright("© 2026 kdcllc")
         gtk_v, adw_v = toolkit_versions()

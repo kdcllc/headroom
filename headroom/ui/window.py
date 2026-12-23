@@ -94,6 +94,7 @@ class MainWindow(Adw.ApplicationWindow):
         self.cleaning = False
         self.scanned_once = False
         self.helper_available = privileged.helper_installed()
+        self._help_window = None
         # background work (scan, finders, clean); workers never touch GTK objects
         self.executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="headroom")
         self.budget = WorkerBudget(4)  # the scan pool draws from it too: no nested pool beyond 4
@@ -170,9 +171,15 @@ class MainWindow(Adw.ApplicationWindow):
         hb.pack_start(self.spinner)
 
         menu = Gio.Menu()
-        menu.append(_("Preferences"), "app.preferences")
-        menu.append(_("View Log"), "win.view-log")
-        menu.append(_("About Headroom"), "app.about")
+        section = Gio.Menu()
+        section.append(_("Preferences"), "app.preferences")
+        section.append(_("View Log"), "win.view-log")
+        menu.append_section(None, section)
+        section = Gio.Menu()
+        section.append(_("Keyboard Shortcuts"), "app.shortcuts")
+        section.append(_("Help"), "app.help")
+        section.append(_("About Headroom"), "app.about")
+        menu.append_section(None, section)
         mb = Gtk.MenuButton(icon_name="open-menu-symbolic", menu_model=menu)
         mb.set_tooltip_text(_("Main menu"))
         mb.update_property([Gtk.AccessibleProperty.LABEL], [_("Main menu")])
@@ -261,6 +268,25 @@ class MainWindow(Adw.ApplicationWindow):
             act = Gio.SimpleAction.new(name, None)
             act.connect("activate", cb)
             self.add_action(act)
+
+    # --------------------------------------------------------------------- help
+    def show_help(self, topic_id: str | None = None) -> None:
+        """Open (or raise) the Help window on *topic_id*, or on the topic for the current page."""
+        from ..core.help import topic_for_page
+        from .help_window import HelpWindow
+        topic_id = topic_id or topic_for_page(self.content.get_visible_child_name())
+        win = self._help_window
+        if win is None:
+            win = HelpWindow(self, topic_id)
+            win.connect("close-request", self._on_help_closed)
+            self._help_window = win
+        else:
+            win.show_topic(topic_id)
+        win.present()
+
+    def _on_help_closed(self, *_a) -> bool:
+        self._help_window = None
+        return False
 
     # --------------------------------------------------------------- navigation
     def show_page(self, key: str) -> None:

@@ -45,6 +45,7 @@ Project site: <https://kdcllc.github.io/headroom/>
 - **🔐 One password prompt**: all root actions run through a single `pkexec` call to a stdlib-only helper that accepts fixed action IDs, never paths.
 - **📦 Large files, project junk and Downloads finders**: find `node_modules`, build outputs and big files in the folders you choose.
 - **🧩 Custom cleaners**: add your own JSON cleaners under `~/.config/headroom/cleaners.d/`.
+- **❓ Built-in help**: press F1 for searchable help on the page you're on, and Ctrl+? for keyboard shortcuts.
 - **📝 Logs of every run**: one JSONL record per path or command.
 - **🪶 No extra dependencies**: Python standard library plus GI from apt. No pip, no PPAs.
 
@@ -199,6 +200,7 @@ Your settings and logs stay in `~/.config/headroom/` and `$XDG_STATE_HOME/headro
 6. If an affected app is running, you choose *Retry* or *Skip these items*. The app never kills processes.
 7. The progress page has a Cancel button that stops after the current item. The result page shows both the sum of item sizes and the change in free space, plus ✓/⚠/✗ per item and **View log**. Trashed files get an **Undo** toast after you press **Done**; the result title reads “Moved … to the Trash”, and “Permanent deletions cannot be undone” appears only when something was permanently deleted.
 8. **Scan system items (requires password)** on the Overview measures root-only locations. The app never asks for a password at startup.
+9. **Help** (F1, or *Help* in the main menu) opens a searchable help window on the topic for the page you are on: getting started, scanning, ratings, preview, cleaning, dry run, system items, the finders, Trash and Undo, what is never touched, preferences, custom cleaners, logs and troubleshooting. **Keyboard Shortcuts** (Ctrl+?) lists every shortcut.
 
 ## Ratings
 
@@ -274,8 +276,9 @@ headroom/
     procs.py      running-app detection from /proc (comm, exe, cmdline, cgroup, SingletonLock)
     largefiles.py large files, project junk, Downloads
     trash.py      freedesktop Trash (Gio when available) + restore
+    help.py       in-app help topics, F1 page mapping, keyboard shortcuts
     config.py, log.py, models.py
-  ui/     window, category_view, overview, preview_dialog, confirm, progress_view,
+  ui/     window, category_view, overview, preview_dialog, confirm, progress_view, help_window,
           largefiles_view, preferences, util, style.css
 helper/headroom-helper     root helper (stdlib only)
 data/cleaners/*.json            the registry (+ _templates/)
@@ -287,8 +290,8 @@ Threading: workers never touch GTK. Results go to the main loop with `GLib.idle_
 
 ```sh
 make venv        # uv venv on /usr/bin/python3 with --system-site-packages (sees apt's gi) + pytest, ruff
-make test        # 386 unit tests (no GTK needed)
-make test-ui     # 49 GUI tests under xvfb (GDK_BACKEND=x11)
+make test        # 401 unit tests (no GTK needed)
+make test-ui     # 55 GUI tests under xvfb (GDK_BACKEND=x11)
 make lint        # ruff + desktop-file-validate + appstreamcli
 make docs        # regenerate docs/CLEANERS.md
 make screenshots # regenerate site/screenshots from a fictional demo machine (needs xvfb, imagemagick)
@@ -343,7 +346,7 @@ Headroom has to read and delete other apps' data across `$HOME`, call host tools
 ## What was verified (and what wasn't)
 
 **Verified by running, on this Ubuntu 22.04.5 machine:**
-- 386 unit tests and 49 GUI tests (Xvfb, X11) pass. ruff is clean, `desktop-file-validate` reports only a hint about the spec's `Categories` line, and `appstreamcli validate` passes.
+- 401 unit tests and 55 GUI tests (Xvfb, X11) pass. ruff is clean, `desktop-file-validate` reports only a hint about the spec's `Categories` line, and `appstreamcli validate` passes.
 - A read-only scan of a real developer home took about 30 s and found, for example, 22 GB of uv cache, 20 GB of pip cache, 16 GB of Docker build cache, a 26 GB old VS Code Insiders snap revision, and a 22.7 GB Cursor `globalStorage` (report-only).
 - A full UI flow in a throwaway `$HOME`:
   - Dry run changed nothing.
