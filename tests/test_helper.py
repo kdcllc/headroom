@@ -1,5 +1,3 @@
-import importlib.machinery
-import importlib.util
 import io
 import json
 import os
@@ -7,26 +5,7 @@ import time
 
 import pytest
 
-from .conftest import fixture_text, write
-
-HELPER = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                      "helper", "headroom-helper")
-
-
-@pytest.fixture
-def helper(monkeypatch):
-    loader = importlib.machinery.SourceFileLoader("jc_helper", HELPER)
-    spec = importlib.util.spec_from_loader("jc_helper", loader)
-    mod = importlib.util.module_from_spec(spec)
-    loader.exec_module(mod)
-    calls = []
-
-    def fake_run(argv, timeout=1800, extra_env=None):
-        calls.append(argv)
-        return 0, "", ""
-    monkeypatch.setattr(mod, "run", fake_run)
-    mod.calls = calls
-    return mod
+from .conftest import HELPER, fixture_text, write
 
 
 def test_helper_is_stdlib_only():
@@ -372,3 +351,101 @@ def test_scan_emits_values(helper, monkeypatch, tmp_path):
     monkeypatch.setattr(helper, "scan_values", lambda: [{"id": "snap.retain", "value": 4}])
     lines = helper.scan()
     assert {"id": "snap.retain", "value": 4} in lines
+
+
+# ------------------------------------------------ subprocess boundary (G-11)
+def test_run_calls_subprocess_with_fixed_argv_and_env(raw_helper, monkeypatch):
+    import subprocess
+    seen = {}
+
+    def fake(argv, **kw):
+        seen["argv"], seen["kw"] = argv, kw
+        return subprocess.CompletedProcess(argv, 3, "out", "err")
+    monkeypatch.setattr(raw_helper.subprocess, "run", fake)
+    monkeypatch.setenv("PATH", "/home/evil/bin")
+    monkeypatch.setenv("LANG", "de_DE.UTF-8")
+    assert raw_helper.run(["apt-get", "clean"], timeout=42) == (3, "out", "err")
+    assert seen["argv"] == ["apt-get", "clean"]
+    kw = seen["kw"]
+    assert kw["shell"] is False and kw["stdin"] == subprocess.DEVNULL
+    assert kw["timeout"] == 42 and kw["capture_output"] is True and kw["check"] is False
+    assert kw["env"] == {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C", "LC_ALL": "C"}
+
+
+def test_run_extra_env_is_merged_without_mutating_base(raw_helper, monkeypatch):
+    import subprocess
+    envs = []
+    monkeypatch.setattr(raw_helper.subprocess, "run",
+                        lambda argv, **kw: envs.append(kw["env"]) or subprocess.CompletedProcess(argv, 0, "", ""))
+    raw_helper.run(["apt-get", "-y", "autoremove"], extra_env={"DEBIAN_FRONTEND": "noninteractive"})
+    raw_helper.run(["apt-get", "clean"])
+    assert envs[0]["DEBIAN_FRONTEND"] == "noninteractive" and envs[0]["LANG"] == "C"
+    assert "DEBIAN_FRONTEND" not in envs[1] and "DEBIAN_FRONTEND" not in raw_helper.ENV
+
+
+@pytest.mark.parametrize("bad", ["apt-get clean", ("apt-get", "clean"), ["apt-get", 3], None])
+def test_run_rejects_non_list_argv_before_spawning(raw_helper, monkeypatch, bad):
+    monkeypatch.setattr(raw_helper.subprocess, "run",
+                        lambda *a, **k: pytest.fail("subprocess must not be reached"))
+    with pytest.raises(TypeError, match="list of str"):
+        raw_helper.run(bad)
+
+
+def test_run_maps_timeout_and_oserror_to_failure(raw_helper, monkeypatch):
+    import subprocess
+
+    def timeout(argv, **kw):
+        raise subprocess.TimeoutExpired(argv, 1)
+    monkeypatch.setattr(raw_helper.subprocess, "run", timeout)
+    assert raw_helper.run(["x"]) == (-1, "", "timed out")
+
+    def missing(argv, **kw):
+        raise FileNotFoundError("no such tool")
+    monkeypatch.setattr(raw_helper.subprocess, "run", missing)
+    rc, out, err = raw_helper.run(["x"])
+    assert rc == -1 and "no such tool" in err
+
+
+# ------------------------------------------------ --scan mode (G-13)
+def test_main_scan_prints_one_json_line_per_item(helper, monkeypatch, capsys):
+    monkeypatch.setattr(os, "geteuid", lambda: 0)
+    monkeypatch.setattr(os, "chdir", lambda p: None)
+    monkeypatch.setattr(helper, "scan", lambda: [{"id": "apt.clean", "size_bytes": 7},
+                                                 {"id": "snap.retain", "value": 3}])
+    assert helper.main(["--scan"]) == 0
+    lines = [json.loads(x) for x in capsys.readouterr().out.splitlines()]
+    assert lines == [{"id": "apt.clean", "size_bytes": 7}, {"id": "snap.retain", "value": 3}]
+
+
+def test_main_scan_requires_root_and_never_reads_stdin(helper, monkeypatch, capsys):
+    monkeypatch.setattr(os, "geteuid", lambda: 1000)
+    monkeypatch.setattr(helper, "scan", lambda: pytest.fail("scan must not run unprivileged"))
+    assert helper.main(["--scan"]) == 2
+    assert "must run as root" in capsys.readouterr().err
+    assert helper.main(["--scan", "--plan-stdin"]) == 2
+
+
+def test_scan_sizes_every_sizer_and_docker_df(helper, monkeypatch, tmp_path):
+    for name in ("APT_ARCHIVES", "SNAPS_DIR", "SNAP_CACHE", "VAR_CRASH", "VAR_TMP", "TMP", "FONT_CACHE"):
+        monkeypatch.setattr(helper, name, str(tmp_path / "none"))
+    write(tmp_path / "var" / "log" / "a.log.gz", b"x" * 20000)
+    write(tmp_path / "man" / "m", b"x" * 20000)
+    monkeypatch.setattr(helper, "VAR_LOG", str(tmp_path / "var" / "log"))
+    monkeypatch.setattr(helper, "MAN_CACHE", str(tmp_path / "man"))
+    monkeypatch.setattr(helper, "COREDUMP_DIRS", ())
+    monkeypatch.setattr(helper, "scan_values", lambda: [])
+    monkeypatch.setattr(helper, "have", lambda tool: tool == "docker")
+
+    def fake_run(argv, timeout=1800, extra_env=None):
+        if argv[:2] == ["journalctl", "--disk-usage"]:
+            return 0, fixture_text("journalctl_disk_usage.txt"), ""
+        if argv[:3] == ["docker", "system", "df"]:
+            return 0, fixture_text("docker_system_df.jsonl"), ""
+        return 1, "", ""
+    monkeypatch.setattr(helper, "run", fake_run)
+    sizes = {x["id"]: x["size_bytes"] for x in helper.scan()}
+    assert sizes["logs.rotated"] >= 20000 and sizes["cache.man"] >= 20000
+    assert sizes["journal.vacuum"] == helper.parse_journal_usage(fixture_text("journalctl_disk_usage.txt")) > 0
+    assert {"docker.builder", "docker.system", "docker.images_all", "docker.volumes"} <= set(sizes)
+    assert sizes["docker.images_all"] > 0
+    assert all(isinstance(v, int) for v in sizes.values())

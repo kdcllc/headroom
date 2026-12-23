@@ -1,5 +1,7 @@
 """Shared fixtures: an isolated fake $HOME for every test."""
 
+import importlib.machinery
+import importlib.util
 import os
 import sys
 
@@ -10,6 +12,7 @@ if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
 FIXTURES = os.path.join(ROOT, "tests", "fixtures")
+HELPER = os.path.join(ROOT, "helper", "headroom-helper")
 _REAL_LOOKUP: list = []   # the unpatched commands.tool_cache_dir, for opt-outs
 
 
@@ -110,3 +113,32 @@ def app(tmp_path_factory):
     a.window.destroy()
     pump(0.2)
     mp.undo()
+
+
+def load_helper():
+    """A fresh import of the root helper script (never executed as root by the tests)."""
+    loader = importlib.machinery.SourceFileLoader("jc_helper", HELPER)
+    spec = importlib.util.spec_from_loader("jc_helper", loader)
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+    return mod
+
+
+@pytest.fixture
+def raw_helper():
+    """The helper with its real ``run()``; tests mock ``subprocess.run`` themselves."""
+    return load_helper()
+
+
+@pytest.fixture
+def helper(monkeypatch):
+    """The helper with ``run()`` replaced by a recorder (``helper.calls``) that succeeds."""
+    mod = load_helper()
+    calls = []
+
+    def fake_run(argv, timeout=1800, extra_env=None):
+        calls.append(argv)
+        return 0, "", ""
+    monkeypatch.setattr(mod, "run", fake_run)
+    mod.calls = calls
+    return mod
