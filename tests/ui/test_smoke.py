@@ -18,6 +18,15 @@ from gi.repository import Gtk  # noqa: E402
 from tests.ui.harness import iterate_until, make_app, pump, seed_home  # noqa: E402
 
 
+@pytest.fixture(scope="module", autouse=True)
+def _no_host_tools():
+    """The app loads its registry with resolve_tools=True: never spawn go/yarn from a test."""
+    from headroom.core import commands
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(commands, "tool_cache_dir", lambda kind: None)
+        yield
+
+
 @pytest.fixture(scope="module")
 def app(tmp_path_factory):
     mp = pytest.MonkeyPatch()

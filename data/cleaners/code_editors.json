@@ -24,6 +24,7 @@
       },
       {
         "id": "cursor.appimages",
+        "requires_app_closed": true,
         "label": "Old Cursor AppImages",
         "description": "Older downloaded Cursor AppImage files. The newest one in each folder is kept. Moved to Trash.",
         "rating": "caution",
@@ -55,6 +56,7 @@
     "options": [
       {
         "id": "vscode.snap_revisions",
+        "requires_app_closed": true,
         "label": "Old snap revision data",
         "description": "Data folders of VS Code snap revisions that are no longer current (~/snap/code/<rev>).",
         "rating": "caution",
@@ -92,6 +94,7 @@
     "options": [
       {
         "id": "vscode-insiders.snap_revisions",
+        "requires_app_closed": true,
         "label": "Old snap revision data",
         "description": "Data folders of Insiders snap revisions that are no longer current.",
         "rating": "caution",

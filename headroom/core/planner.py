@@ -18,7 +18,8 @@ def build_plan(results: Iterable[ScanResult], *, dry_run: bool,
     """Plan for the given (selected) results.
 
     *excludes*: paths the user unticked in the preview. *skip_cleaners*:
-    cleaner ids whose app is running and the user chose "Skip".
+    cleaner ids (or row keys of rows with their own app spec) whose app is
+    running and the user chose "Skip".
     """
     ex = {os.path.abspath(p) for p in excludes}
     skip = set(skip_cleaners)
@@ -26,7 +27,7 @@ def build_plan(results: Iterable[ScanResult], *, dry_run: bool,
     for r in results:
         if not r.selectable:
             continue
-        if r.option.requires_app_closed and r.cleaner.id in skip:
+        if r.requires_app_closed and (r.cleaner.id in skip or r.key in skip):
             continue
         cmds = [list(a) for a in r.commands]
         if cmds and not _then_delete(r):

@@ -45,6 +45,7 @@ COMMANDS: dict[str, CommandSpec] = {
     "npm.clean": CommandSpec(("npm",), ("cache", "clean", "--force")),
     "yarn.clean": CommandSpec(("yarn",), ("cache", "clean")),
     "yarn.clean_mirror": CommandSpec(("yarn",), ("cache", "clean", "--mirror")),
+    "hf.prune": CommandSpec(("hf",), ("cache", "prune", "-y")),  # detached revisions only
     "pnpm.prune": CommandSpec(("pnpm",), ("store", "prune")),
     "go.cache": CommandSpec(("go",), ("clean", "-cache")),
     "go.modcache": CommandSpec(("go",), ("clean", "-modcache")),
@@ -60,6 +61,8 @@ COMMANDS: dict[str, CommandSpec] = {
     "flatpak.user_unused": CommandSpec(("flatpak",), ("uninstall", "--user", "--unused", "-y")),
     "docker.builder": CommandSpec(("docker",), ("builder", "prune", "-f"), needs_docker=True),
     "docker.builder_all": CommandSpec(("docker",), ("builder", "prune", "-f", "--all"),
+                                      needs_docker=True),
+    "docker.builder_old": CommandSpec(("docker",), ("builder", "prune", "-f", "--filter", "until=168h"),
                                       needs_docker=True),
     "docker.system": CommandSpec(("docker",), ("system", "prune", "-f"), needs_docker=True),
     "docker.images_all": CommandSpec(("docker",), ("image", "prune", "-a", "-f"), needs_docker=True),
@@ -124,6 +127,41 @@ def run(argv: list[str], timeout: int = 600, input_text: str | None = None,
         return CommandResult(argv, -1, out, "timed out", timed_out=True)
     except OSError as exc:
         return CommandResult(argv, -1, "", str(exc))
+
+
+# --------------------------------------------------------------------------
+# cache-location lookups (read-only, used by the registry when asked to)
+# --------------------------------------------------------------------------
+
+TOOL_TIMEOUT = 5
+_TOOL_CACHE_DIRS = {
+    "gocache": ("go", ("env", "GOCACHE")),
+    "gomodcache": ("go", ("env", "GOMODCACHE")),
+    "yarn_cache": ("yarn", ("cache", "dir")),
+}
+
+
+def tool_cache_dir(kind: str) -> str | None:
+    """Cache directory reported by the tool itself (``go env``, ``yarn cache dir``).
+
+    None when the tool is missing, fails, times out or prints no absolute path;
+    callers then fall back to the env var and the built-in default. stdin is
+    closed so a corepack download prompt cannot block.
+    """
+    spec = _TOOL_CACHE_DIRS.get(kind)
+    if spec is None:
+        return None
+    tool, args = spec
+    path = which(tool)
+    if not path:
+        return None
+    r = run([path, *args], timeout=TOOL_TIMEOUT, input_text="")
+    if not r.ok:
+        return None
+    lines = [ln.strip() for ln in r.stdout.splitlines() if ln.strip()]
+    if not lines or not os.path.isabs(lines[-1]):
+        return None
+    return lines[-1]
 
 
 # --------------------------------------------------------------------------

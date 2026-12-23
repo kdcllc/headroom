@@ -298,6 +298,55 @@ def sel_dirs_only(paths, args, env):
     return [(p, None) for p in paths if os.path.isdir(p) and not os.path.islink(p)]
 
 
+def _has_pom_or_jar(d: str) -> bool:
+    """True when directory *d* directly holds a regular ``*.pom`` / ``*.jar`` file."""
+    try:
+        with os.scandir(d) as it:
+            for e in it:
+                if e.name.endswith((".pom", ".jar")) and e.is_file(follow_symlinks=False):
+                    return True
+    except OSError:
+        pass
+    return False
+
+
+def sel_maven_artifacts(paths, args, env):
+    """Maven artifact directories below each candidate, labelled with their groupId.
+
+    An artifact directory has a child *directory* (a version) that holds a
+    ``*.pom`` or ``*.jar``; ``maven-metadata*.xml`` files alone never qualify
+    (Maven writes them in groupId directories too). The walk continues below
+    artifact directories (a groupId may nest under an artifact path) but never
+    into version directories. The label is the repository-relative parent path
+    with ``/`` replaced by ``.``. Candidates are children of the repository
+    root, so the root is their parent. Symlinks are never followed.
+    """
+    out: list[Candidate] = []
+    for cand in paths:
+        if os.path.islink(cand) or not os.path.isdir(cand):
+            continue
+        root = os.path.dirname(cand)
+        stack = [cand]
+        while stack:
+            d = stack.pop()
+            try:
+                with os.scandir(d) as it:
+                    subdirs = sorted(e.path for e in it if e.is_dir(follow_symlinks=False))
+            except OSError:
+                continue
+            is_artifact = False
+            for sub in subdirs:
+                if _has_pom_or_jar(sub):
+                    is_artifact = True       # a version directory: do not descend into it
+                else:
+                    stack.append(sub)
+            if is_artifact:
+                group = os.path.relpath(os.path.dirname(d), root).replace(os.sep, ".")
+                out.append((d, "(default group)" if group == "." else group))
+    out.sort()
+    return out
+
+
 SELECTORS: dict[str, SelectorFn] = {
     "stale_workspace": sel_stale_workspace,
     "workspace_all": sel_workspace_all,
@@ -308,4 +357,5 @@ SELECTORS: dict[str, SelectorFn] = {
     "versions": sel_versions,
     "hf_models": sel_hf_models,
     "dirs_only": sel_dirs_only,
+    "maven_artifacts": sel_maven_artifacts,
 }

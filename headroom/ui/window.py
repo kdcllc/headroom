@@ -13,7 +13,7 @@ from ..core import paths, planner, privileged, procs, registry, scanner, trash
 from ..core.config import Config
 from ..core.deleter import Deleter
 from ..core.log import CleanLog, latest_log, read_log
-from ..core.models import CleanPlan, CleanReport, ScanResult, total_size
+from ..core.models import CleanPlan, CleanReport, RunningSpec, ScanResult, total_size
 from ..i18n import _, ngettext
 from .category_view import CategoryPage
 from .confirm import ask, confirm_clean, running_guard
@@ -269,7 +269,8 @@ class MainWindow(Adw.ApplicationWindow):
 
     def select_all_safe(self) -> None:
         keys = [k for k, r in self.results.items()
-                if r.rating == "safe" and r.selectable and not self.running.get(r.cleaner.id)]
+                if r.rating == "safe" and r.selectable and not self.running.get(r.cleaner.id)
+                and not r.running_now]
         self.set_selected(keys, True)
         self.toast(ngettext("{n} Safe item selected", "{n} Safe items selected", len(keys)).format(n=len(keys)))
 
@@ -329,7 +330,7 @@ class MainWindow(Adw.ApplicationWindow):
 
         def work():
             policy = paths.SafetyPolicy(user_excluded=list(config["excluded_paths"]))
-            reg = registry.load_registry(policy=policy)
+            reg = registry.load_registry(policy=policy, resolve_tools=True)
             idle(self._on_registry, reg)
             ctx = scanner.ScanContext(policy=reg.policy, config=config, cancel=cancel,
                                       helper_available=helper, root_sizes=root_sizes)
@@ -369,7 +370,8 @@ class MainWindow(Adw.ApplicationWindow):
             if r.key not in self.seen_keys:
                 self.seen_keys.add(r.key)
                 # pre-select only Safe items whose app is not running
-                if r.rating == "safe" and r.selectable and not running and r.size_known:
+                if (r.rating == "safe" and r.selectable and not running and not r.running_now
+                        and r.size_known):
                     self.selected.add(r.key)
             if not r.selectable:
                 self.selected.discard(r.key)
@@ -423,12 +425,21 @@ class MainWindow(Adw.ApplicationWindow):
     # ----------------------------------------------------------- guard & plan
     def _guard(self, results: list[ScanResult], then: Callable[[set[str]], None]) -> None:
         """Running-app guard: Retry / Skip / Cancel. Never kills processes."""
-        need = {r.cleaner.id: r.cleaner for r in results if r.option.requires_app_closed}
+        # key -> (label, spec): a cleaner id, or a row key for rows with their own spec
+        need: dict[str, tuple[str, RunningSpec]] = {}
+        for r in results:
+            if not r.requires_app_closed:
+                continue
+            if r.running is not None:
+                need[r.key] = (r.label, r.running)
+            else:
+                need.setdefault(r.cleaner.id, (r.cleaner.label, r.cleaner.running))
         if not need:
             then(set())
             return
         proc_list = list(procs.iter_procs())  # is_running filters by user per cleaner
-        running = [c for c in need.values() if procs.is_running(c.running, procs=proc_list)]
+        running = [(k, label) for k, (label, spec) in need.items()
+                   if procs.is_running(spec, procs=proc_list)]
         if not running:
             then(set())
             return
@@ -437,8 +448,8 @@ class MainWindow(Adw.ApplicationWindow):
             if choice == "retry":
                 self._guard(results, then)
             elif choice == "skip":
-                then({c.id for c in running})
-        running_guard(self, [c.label for c in running], on_result)
+                then({k for k, _label in running})
+        running_guard(self, [label for _k, label in running], on_result)
 
     def _build_plan(self, skip: set[str]) -> CleanPlan:
         return planner.build_plan(self.selected_results(), dry_run=bool(self.config["dry_run"]),

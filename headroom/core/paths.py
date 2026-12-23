@@ -166,6 +166,36 @@ HOME_ALLOW_ROOTS = [
     ".xsession-errors.old",
 ]
 
+# Relative to $HOME. A ``**`` glob is accepted only when its static prefix lies in one of
+# these: the ``.cache`` family and the developer package/download caches.
+CACHE_ROOTS = [
+    ".cache",
+    ".npm",
+    ".yarn/berry/cache",
+    ".nvm/.cache",
+    "go/pkg/mod",
+    ".cargo/registry",
+    ".cargo/git",
+    ".gradle/caches",
+    ".m2/repository",
+    ".nuget/packages",
+    ".bundle/cache",
+    ".android/cache",
+    ".local/share/pnpm",
+    ".local/share/NuGet",
+    "anaconda3/pkgs",
+    "miniconda3/pkgs",
+    "miniforge3/pkgs",
+    "mambaforge/pkgs",
+    ".conda/pkgs",
+]
+
+
+def in_cache_root(prefix: str, home_dir: str) -> bool:
+    """True if *prefix* is at or below a recognised cache root of *home_dir*."""
+    return any(is_within(prefix, os.path.join(home_dir, r)) for r in CACHE_ROOTS)
+
+
 # Files directly in $HOME matching these patterns are allowed (regular files only).
 HOME_FILE_PATTERNS = ["core", "core.*"]
 
@@ -190,6 +220,7 @@ HOME_DENY = [
     "Desktop",
     ".config/headroom",
     ".local/state/headroom",
+    ".cache/pypoetry/virtualenvs",  # project environments: removed with `poetry env remove`
 ]
 
 # Glob patterns relative to $HOME (fnmatch: '*' also matches '/').

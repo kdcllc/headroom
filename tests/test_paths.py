@@ -137,3 +137,14 @@ def test_static_prefix():
     assert paths.static_prefix("/a/b/*/c") == "/a/b"
     assert paths.static_prefix("/a/b") == "/a/b"
     assert paths.static_prefix("/*") == "/"
+
+
+def test_poetry_virtualenvs_are_denied(home, policy):
+    venv = home / ".cache/pypoetry/virtualenvs"
+    (venv / "proj/bin").mkdir(parents=True)
+    (venv / "proj/bin/python").write_text("x")
+    (home / ".cache/pypoetry/cache").mkdir(parents=True)
+    assert not policy.check(str(venv))
+    assert "deny-list" in policy.check(str(venv)).reason
+    assert not policy.check(str(venv / "proj/bin/python"))
+    assert policy.check(str(home / ".cache/pypoetry/cache"))

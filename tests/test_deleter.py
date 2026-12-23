@@ -234,3 +234,36 @@ def test_root_items_batched_into_one_call(home, policy):
     rep = Deleter(policy, dry_run=False, root_runner=runner).run(_plan(rows))
     assert len(calls) == 1 and [a["id"] for a in calls[0]] == ["apt.clean", "crash.var"]
     assert rep.freed == 14
+
+
+def test_poetry_virtualenvs_survive_every_shipped_option(home, policy):
+    """§4.6.r3: no shipped option may remove ~/.cache/pypoetry/virtualenvs or an ancestor."""
+    from headroom.core.registry import default_data_dir, load_registry
+
+    def fail(*a, **k):
+        raise AssertionError("no command or root action may run")
+    venv = home / ".cache/pypoetry/virtualenvs"
+    write(venv / "proj/bin/python", b"x" * 9000)
+    write(home / ".cache/pypoetry/cache/x", b"x" * 9000)
+    write(home / ".cache/other-app/blob", b"x" * 9000)
+    reg = load_registry(default_data_dir(), custom_dir="", discover=False, strict=True)
+    ctx = ScanContext(policy=reg.policy, run_probes=False)
+    rows = []
+    for c in reg.cleaners:
+        for o in c.options:
+            if o.root or o.command_only or o.method in ("command", "root_action", "report"):
+                continue
+            rows.extend(scan_option(o, c, ctx))
+    entries = [e for r in rows for e in r.entries]
+    assert any(e.path == str(home / ".cache/pypoetry/cache/x") for e in entries)  # scan is real
+    assert any(e.path.startswith(str(home / ".cache/other-app")) for e in entries)
+    protected = str(venv)
+    for e in entries:
+        assert e.path != protected and not protected.startswith(e.path.rstrip("/") + "/"), e.path
+        assert not e.path.startswith(protected + "/"), e.path
+    plan = _plan([r for r in rows if r.entries and not r.commands and not r.root_actions])
+    assert plan.items
+    Deleter(policy, dry_run=False, run_command=fail, root_runner=fail,
+            trash_func=lambda p: trash.trash(p, use_gio=False)).run(plan)
+    assert (venv / "proj/bin/python").read_bytes() == b"x" * 9000
+    assert not (home / ".cache/pypoetry/cache/x").exists()

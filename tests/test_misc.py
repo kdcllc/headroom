@@ -216,3 +216,30 @@ def test_helper_installed_refuses_user_writable(tmp_path):
 def test_build_plan_drops_non_numeric():
     plan = json.loads(privileged.build_plan([{"id": "journal.vacuum", "size_mb": 200, "path": "/etc"}]))
     assert plan == {"actions": [{"id": "journal.vacuum", "size_mb": 200}]}
+
+
+def test_appimage_always_listed_by_finder(home):
+    write(home / "Applications/Cursor-1.AppImage", b"x" * 1024)
+    write(home / "Applications/Tool.APPIMAGE", b"x" * 1024)
+    write(home / "Documents/notes.txt", b"x" * 1024)
+    write(home / ".ssh/Secret.AppImage", b"x" * 1024)
+    write(home / ".local/share/Trash/files/Old.AppImage", b"x" * 1024)
+    pol = SafetyPolicy(extra_roots=[str(home)])
+    found = largefiles.find_large_files([str(home)], 500 * 1024 * 1024, pol)
+    names = sorted(os.path.basename(f.path) for f in found)
+    assert names == ["Cursor-1.AppImage", "Tool.APPIMAGE"]
+    assert {f.category for f in found} == {"AppImage"}
+    # a user exclusion is still honoured
+    found = largefiles.find_large_files([str(home)], 500 * 1024 * 1024, pol,
+                                        excluded=[str(home / "Applications")])
+    assert found == []
+
+
+def test_pycache_junk_rated_safe_others_caution(home):
+    items = [largefiles.Found(str(home / f"p/{n}"), str(home / "p"), 1, 1, 0.0, "dir", category=n)
+             for n in ("__pycache__", "node_modules", ".venv", "venv", "target")]
+    for it in items:
+        os.makedirs(it.path)
+    rated = {r.label: r.rating for r in largefiles.to_results(items, "trash", "Project Junk")}
+    assert rated == {"__pycache__": "safe", "node_modules": "caution", ".venv": "caution",
+                     "venv": "caution", "target": "caution"}

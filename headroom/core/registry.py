@@ -13,11 +13,13 @@ import itertools
 import json
 import os
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
 from . import commands, paths, selectors
-from .models import METHODS, MODES, RATINGS, CleanerDef, Option, RunningSpec, Target
+from .config import DEFAULTS as CONFIG_DEFAULTS
+from .models import GROUP_BY, METHODS, MODES, RATINGS, CleanerDef, Option, RunningSpec, Target
 
 CATEGORIES = [
     "Code Editors",
@@ -45,6 +47,11 @@ PROBES = {"journal", "snap_disabled", "apt_autoremove", "flatpak_user_unused",
 ELECTRON_MARKERS = ("Cache", "Code Cache", "GPUCache", "Local Storage")
 _ID_RE = re.compile(r"^[a-z0-9][a-z0-9_.:-]*$")
 _VAR_RE = re.compile(r"\{(\w+)\}")
+# variables whose value comes from a tool, an env var or a default: a target using one
+# of them in a built-in definition is skipped (not fatal) when its path is refused
+DERIVED_VARS = {"gocache", "gomodcache", "hf_home", "hf_hub", "yarn_cache"}
+DIR_SELECTORS = {"stale_workspace", "superseded_extensions", "versions", "snap_old_revisions"}
+ToolResolver = Callable[[str], "str | None"]
 
 
 class RegistryError(ValueError):
@@ -61,21 +68,58 @@ def default_data_dir() -> str:
     return os.path.join(os.path.dirname(here), "data", "cleaners")
 
 
-def builtin_vars() -> dict[str, list[str]]:
+class _Vars(dict):
+    """Variables dict whose tool-derived entries are resolved on first use."""
+
+    def __init__(self, base: dict[str, list[str]], lazy: dict[str, Callable[[], str]]):
+        super().__init__(base)
+        self._lazy = dict(lazy)
+
+    def _fill(self, key: str) -> None:
+        fn = self._lazy.pop(key, None)
+        if fn is not None:
+            super().__setitem__(key, [fn()])
+
+    def __getitem__(self, key: str) -> list[str]:
+        self._fill(key)
+        return super().__getitem__(key)
+
+    def get(self, key: str, default: Any = None) -> Any:
+        self._fill(key)
+        return super().get(key, default)
+
+    def __setitem__(self, key: str, value: list[str]) -> None:
+        self._lazy.pop(key, None)
+        super().__setitem__(key, value)
+
+
+def builtin_vars(resolver: ToolResolver | None = None) -> dict[str, list[str]]:
+    """Built-in variables. With a *resolver* (``kind -> path | None``), ``gocache``,
+    ``gomodcache`` and ``yarn_cache`` ask the tool first (once, when first used);
+    otherwise, and when the tool gives nothing, the env var and then the default apply."""
     h = paths.home()
     hf_home = os.environ.get("HF_HOME") or os.path.join(paths.xdg_cache_home(), "huggingface")
     hf_hub = os.environ.get("HF_HUB_CACHE") or os.path.join(hf_home, "hub")
     gopath = os.environ.get("GOPATH", os.path.join(h, "go")).split(":")[0]
-    return {
+    fallback = {
+        "gocache": os.environ.get("GOCACHE") or os.path.join(paths.xdg_cache_home(), "go-build"),
+        "gomodcache": os.environ.get("GOMODCACHE") or os.path.join(gopath, "pkg", "mod"),
+        "yarn_cache": os.path.join(h, ".cache", "yarn"),
+    }
+    base = {
         "home": [h],
         "uid": [str(os.getuid())],
         "user": [os.environ.get("USER") or os.path.basename(h)],
         "hf_home": [hf_home],
         "hf_hub": [hf_hub],
-        "gocache": [os.environ.get("GOCACHE") or os.path.join(paths.xdg_cache_home(), "go-build")],
-        "gomodcache": [os.environ.get("GOMODCACHE") or os.path.join(gopath, "pkg", "mod")],
         "downloads": [paths.downloads_dir()],
     }
+    base.update({k: [v] for k, v in fallback.items()})
+    lazy: dict[str, Callable[[], str]] = {}
+    if resolver is not None:
+        for kind, default in fallback.items():
+            lazy[kind] = (lambda kind=kind, default=default: resolver(kind) or default)
+    return _Vars(base, lazy)
 
 
 def _expand_str(s: str, values: dict[str, str]) -> str:
@@ -100,6 +144,7 @@ class Registry:
     cleaners: list[CleanerDef] = field(default_factory=list)
     policy: paths.SafetyPolicy = field(default_factory=paths.SafetyPolicy)
     errors: list[str] = field(default_factory=list)
+    skipped: list[str] = field(default_factory=list)   # built-in targets dropped: path refused
     config_roots: set[str] = field(default_factory=set)
 
     def options(self) -> list[Option]:
@@ -145,8 +190,7 @@ def _validate_target_path(path: str, policy: paths.SafetyPolicy, *, custom: bool
     prefix = paths.static_prefix(path)
     h = policy.home
     if "**" in path:
-        cache = os.path.join(h, ".cache")
-        _require(paths.is_within(prefix, cache) or "/cache/" in prefix + "/",
+        _require(paths.in_cache_root(prefix, h),
                  f"'**' is only allowed under a cache root: {path}")
     if os.path.dirname(path) == h and os.path.basename(path) in paths.HOME_FILE_PATTERNS + ["core*"]:
         return  # ~/core dumps: each match is re-checked (regular file in $HOME, ELF core)
@@ -173,11 +217,41 @@ def _validate_target_path(path: str, policy: paths.SafetyPolicy, *, custom: bool
     raise RegistryError(f"target outside the allow-list: {path}")
 
 
+def _is_number(v: Any) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
+def _check_age_fields(where: str, raw: dict[str, Any]) -> None:
+    """Type-check the retention fields of an option or a target."""
+    if "keep_newest_n" in raw and raw["keep_newest_n"] is not None:
+        v = raw["keep_newest_n"]
+        _require(isinstance(v, int) and not isinstance(v, bool) and v >= 0,
+                 f"{where}: keep_newest_n must be an integer >= 0, got {v!r}")
+    if "min_age_days" in raw and raw["min_age_days"] is not None:
+        v = raw["min_age_days"]
+        ok = (_is_number(v) and v >= 0) or (
+            isinstance(v, str) and v.startswith("$") and v[1:] in CONFIG_DEFAULTS)
+        _require(ok, f"{where}: min_age_days must be a number >= 0 or a \"$<config key>\" "
+                     f"naming an existing config key, got {v!r}")
+    if "exclude" in raw:
+        v = raw["exclude"]
+        _require(isinstance(v, list) and all(isinstance(x, str) for x in v),
+                 f"{where}: exclude must be a list of strings, got {v!r}")
+
+
+def _check_text(where: str, raw: dict[str, Any], *keys: str) -> None:
+    for key in keys:
+        if key in raw:
+            _require(isinstance(raw[key], str), f"{where}: {key} must be a string, got {raw[key]!r}")
+
+
 def _parse_option(raw: dict[str, Any], cleaner_id: str, variables: dict[str, list[str]],
                   policy: paths.SafetyPolicy, custom: bool, registry: Registry) -> Option | None:
     _require(isinstance(raw, dict), "option must be an object")
     oid = _expand_str(str(raw.get("id", "")), {"id": cleaner_id})
     _require(bool(_ID_RE.match(oid)), f"bad option id: {oid!r}")
+    _check_text(oid, raw, "label", "description")
+    _check_age_fields(oid, raw)
     rating = raw.get("rating")
     _require(rating in RATINGS, f"{oid}: unknown rating {rating!r}")
     method = raw.get("method", "delete")
@@ -190,6 +264,7 @@ def _parse_option(raw: dict[str, Any], cleaner_id: str, variables: dict[str, lis
                  f"{oid}: custom cleaners cannot run commands or root actions")
 
     targets: list[Target] = []
+    skipped_derived = False
     for t in raw.get("targets", []):
         _require(isinstance(t, dict), f"{oid}: target must be an object")
         mode = t.get("mode")
@@ -197,15 +272,32 @@ def _parse_option(raw: dict[str, Any], cleaner_id: str, variables: dict[str, lis
         sel = t.get("selector")
         _require(sel is None or sel in selectors.SELECTORS, f"{oid}: unknown selector {sel!r}")
         _require(isinstance(t.get("path"), str), f"{oid}: target needs a path")
+        _check_age_fields(oid, t)
+        versioned = t.get("versioned", False)
+        _require(isinstance(versioned, bool), f"{oid}: versioned must be true or false")
+        if mode == "dir":
+            _require(sel in DIR_SELECTORS or versioned
+                     or t.get("keep_newest_n", raw.get("keep_newest_n")) is not None
+                     or t.get("min_age_days", raw.get("min_age_days")) is not None,
+                     f"{oid}: mode 'dir' needs a versioned/stale selector, keep_newest_n, "
+                     "min_age_days or versioned: true")
+        derived = bool(DERIVED_VARS & set(_VAR_RE.findall(t["path"]))) and not custom
         for p in expand_pattern(t["path"], variables):
-            _validate_target_path(p, policy, custom=custom, registry=registry)
+            try:
+                _validate_target_path(p, policy, custom=custom, registry=registry)
+            except RegistryError as exc:
+                if not derived:
+                    raise
+                registry.skipped.append(f"{oid}: {exc}")
+                skipped_derived = True
+                continue
             targets.append(Target(
                 mode=mode, path=p,
                 exclude=list(t.get("exclude", raw.get("exclude", []))),
                 min_age_days=t.get("min_age_days", raw.get("min_age_days")),
                 keep_newest_n=t.get("keep_newest_n", raw.get("keep_newest_n")),
                 selector=sel, selector_args=dict(t.get("selector_args", {})),
-                companions=bool(t.get("companions", False)),
+                companions=bool(t.get("companions", False)), versioned=versioned,
             ))
 
     command = raw.get("command")
@@ -228,6 +320,17 @@ def _parse_option(raw: dict[str, Any], cleaner_id: str, variables: dict[str, lis
     if root or probe_paths:
         _require(not targets, f"{oid}: root options use probe_paths, not targets")
 
+    split = bool(raw.get("split", False))
+    group_by = raw.get("group_by")
+    if group_by is not None:
+        _require(split, f"{oid}: group_by is only valid with split: true")
+        _require(group_by in GROUP_BY,
+                 f"{oid}: group_by must be one of {', '.join(GROUP_BY)}, got {group_by!r}")
+    row_running = bool(raw.get("row_running", False))
+    _require(split or not row_running, f"{oid}: row_running is only valid with split: true")
+
+    if skipped_derived and not targets:
+        return None  # its only location was refused: never run the tool on it either
     if not targets and not command and not ra and method != "report":
         return None  # every target used a var this definition doesn't have
     return Option(
@@ -236,26 +339,27 @@ def _parse_option(raw: dict[str, Any], cleaner_id: str, variables: dict[str, lis
         targets=targets, method=method, command=command,
         command_only=bool(raw.get("command_only", False)),
         root_action=copy.deepcopy(ra), root_fallback=copy.deepcopy(rf), probe=probe,
-        probe_paths=probe_paths, split=bool(raw.get("split", False)),
+        probe_paths=probe_paths, split=split, group_by=group_by or "entry",
         report_only=bool(raw.get("report_only", False)) or method == "report",
         extra_confirmation=raw.get("extra_confirmation"), note=raw.get("note"),
         exclude_known=bool(raw.get("exclude_known", False)), cleaner_id=cleaner_id,
-        overlap=raw.get("overlap"),
+        overlap=raw.get("overlap"), row_running=row_running,
     )
 
 
 def parse_cleaner(raw: dict[str, Any], templates: dict[str, dict[str, Any]],
                   policy: paths.SafetyPolicy, registry: Registry, *, source: str = "",
-                  custom: bool = False) -> CleanerDef:
+                  custom: bool = False, resolver: ToolResolver | None = None) -> CleanerDef:
     _require(isinstance(raw, dict), "definition must be a JSON object")
     cid = raw.get("id")
     _require(isinstance(cid, str) and bool(_ID_RE.match(cid)), f"bad cleaner id: {cid!r}")
+    _check_text(cid, raw, "label")
     category = raw.get("category")
     if custom:
         category = category if category in CATEGORIES else "User Caches"
     _require(category in CATEGORIES, f"{cid}: unknown category {category!r}")
 
-    variables = builtin_vars()
+    variables = builtin_vars(resolver)
     for k, v in raw.get("vars", {}).items():
         variables[k] = [v] if isinstance(v, str) else [str(x) for x in v]
     raw_options = []
@@ -276,6 +380,10 @@ def parse_cleaner(raw: dict[str, Any], templates: dict[str, dict[str, Any]],
             options.append(opt)
 
     run = raw.get("running", {}) or {}
+    _require(isinstance(run, dict), f"{cid}: running must be an object")
+    names = run.get("process_names", [])
+    _require(isinstance(names, list) and all(isinstance(x, str) for x in names),
+             f"{cid}: running.process_names must be a list of strings, got {names!r}")
     running = RunningSpec(
         process_names=[str(x) for x in run.get("process_names", [])],
         singleton_lock=paths.expand(run["singleton_lock"]) if run.get("singleton_lock") else None,
@@ -305,12 +413,30 @@ def load_templates(data_dir: str) -> dict[str, dict[str, Any]]:
     return out
 
 
+def _memoized(fn: ToolResolver) -> ToolResolver:
+    memo: dict[str, str | None] = {}
+
+    def resolve(kind: str) -> str | None:
+        if kind not in memo:
+            memo[kind] = fn(kind)
+        return memo[kind]
+    return resolve
+
+
 def load_registry(data_dir: str | None = None, custom_dir: str | None = None,
                   policy: paths.SafetyPolicy | None = None, discover: bool = True,
-                  strict: bool = False) -> Registry:
+                  strict: bool = False, resolve_tools: bool = False,
+                  tool_resolver: ToolResolver | None = None) -> Registry:
     """Load built-in + custom definitions. Invalid files are reported in
-    ``registry.errors`` (or raised when *strict*)."""
+    ``registry.errors`` (or raised when *strict*).
+
+    With *resolve_tools* (the app does this; the default spawns nothing) the
+    go/yarn cache locations are asked from the tools via *tool_resolver*
+    (default :func:`commands.tool_cache_dir`), once per call. Built-in targets
+    whose tool/env-derived path is refused by the allow-list are dropped and
+    listed in ``registry.skipped``."""
     data_dir = data_dir or default_data_dir()
+    resolver = _memoized(tool_resolver or commands.tool_cache_dir) if resolve_tools else None
     reg = Registry(policy=policy or paths.SafetyPolicy())
     templates = load_templates(data_dir)
     seen_ids: set[str] = set()
@@ -320,7 +446,8 @@ def load_registry(data_dir: str | None = None, custom_dir: str | None = None,
             raw = _load_json(path)
             items = raw if isinstance(raw, list) else [raw]
             for item in items:
-                c = parse_cleaner(item, templates, reg.policy, reg, source=path, custom=custom)
+                c = parse_cleaner(item, templates, reg.policy, reg, source=path, custom=custom,
+                                  resolver=resolver)
                 _require(c.id not in {x.id for x in reg.cleaners}, f"duplicate cleaner id {c.id}")
                 for o in c.options:
                     _require(o.id not in seen_ids, f"duplicate option id {o.id}")

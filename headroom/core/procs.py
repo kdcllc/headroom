@@ -76,6 +76,15 @@ def _matches(p: ProcInfo, spec: RunningSpec) -> bool:
     return False
 
 
+def spec_for_child(name: str) -> RunningSpec:
+    """Running-app spec for a generic ``~/.cache/<name>`` row.
+
+    The process names come from the folder name (as is and lower-cased); a row
+    always has at least ``[name]`` so the guard never silently passes it.
+    """
+    return RunningSpec(process_names=list(dict.fromkeys([name, name.lower()])))
+
+
 def is_running(spec: RunningSpec, proc_root: str = "/proc", uid: int | None = None,
                procs: list[ProcInfo] | None = None) -> bool:
     if not (spec.process_names or spec.snap_names or spec.flatpak_ids or spec.singleton_lock):
