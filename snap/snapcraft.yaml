@@ -58,10 +58,12 @@ parts:
         "$CRAFT_PART_INSTALL/data/io.github.kdcllc.Headroom.desktop"
       chmod 0755 "$CRAFT_PART_INSTALL/helper/headroom-helper" "$CRAFT_PART_INSTALL/snap/local/headroom-launcher"
 
-  # Python 3.10, PyGObject, GTK 4.6 and libadwaita 1.1 from the Ubuntu 22.04 archive, so the
-  # snap runs the same stack Headroom is tested on, whatever the host has installed.
-  # enable-patchelf points every staged binary and library at the core22 base and the snap's
-  # own libraries, so no LD_LIBRARY_PATH is needed (and none leaks into host tools).
+  # PyGObject, GTK 4.6 and libadwaita 1.1 from the Ubuntu 22.04 archive, so the snap runs the
+  # same stack Headroom is tested on, whatever the host has installed. Python 3.10 itself is the
+  # core22 base's (snapcraft never stages packages the base already ships); the launcher runs it
+  # through core22's loader. enable-patchelf points every staged library at the snap and the
+  # core22 base, so no LD_LIBRARY_PATH is needed (and none leaks into host tools).
+  # The caches are built in override-build: patchelf skips parts that use override-prime.
   runtime:
     plugin: nil
     build-attributes: [enable-patchelf]
@@ -71,7 +73,6 @@ parts:
       - librsvg2-common          # lets the query load the SVG loader it lists
       - shared-mime-info         # update-mime-database
     stage-packages:
-      - python3
       - python3-gi
       - gir1.2-gtk-4.0
       - gir1.2-adw-1
@@ -85,13 +86,14 @@ parts:
       - shared-mime-info
       - hicolor-icon-theme
       - adwaita-icon-theme
-    override-prime: |
+    override-build: |
       craftctl default
+      cd "$CRAFT_PART_INSTALL"
       glib-compile-schemas usr/share/glib-2.0/schemas
       loaders=usr/lib/x86_64-linux-gnu/gdk-pixbuf-2.0/2.10.0
       GDK_PIXBUF_MODULEDIR="$PWD/$loaders/loaders" \
         /usr/lib/x86_64-linux-gnu/gdk-pixbuf-2.0/gdk-pixbuf-query-loaders \
-        | sed "s|$PWD/|/snap/headroom/current/|" > "$loaders/loaders.cache"
+        | sed "s|$PWD/|/snap/$CRAFT_PROJECT_NAME/current/|" > "$loaders/loaders.cache"
       # the app icon and Adwaita's symbolic icons are SVG: fail the build without the loader
       grep -q 'svg' "$loaders/loaders.cache"
       update-mime-database usr/share/mime

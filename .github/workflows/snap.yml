@@ -63,20 +63,21 @@ jobs:
           sudo apt-get update && sudo apt-get install -y policykit-1 xvfb dbus
 
       - name: Smoke test the snap's Python, GTK and Headroom stack
+        # same interpreter, loader and sys.path the launcher (snap/local/headroom-launcher) uses
         run: |
-          home=$(mktemp -d)
-          HOME="$home" snap run --shell headroom -c '
-            set -eu
-            export GI_TYPELIB_PATH="$SNAP/usr/lib/x86_64-linux-gnu/girepository-1.0"
-            exec "$SNAP/usr/bin/python3" -I - <<"EOF"
+          name=$(sed -n 's/^name: //p' snap/snapcraft.yaml)
+          snap=/snap/$name/current base=/snap/core22/current arch=x86_64-linux-gnu
+          cat > "$RUNNER_TEMP/smoke.py" <<"EOF"
+          import os
           import gi
           gi.require_version("Gtk", "4.0")
           gi.require_version("Adw", "1")
           from gi.repository import Adw, Gtk
           from headroom.infrastructure import packaging, privileged, registry
           print("gtk", Gtk.get_major_version(), Gtk.get_minor_version(), "adw", Adw.get_major_version(), Adw.get_minor_version())
+          assert (Gtk.get_major_version(), Gtk.get_minor_version()) == (4, 6)
           root = packaging.snap_root()
-          assert root and root.startswith("/snap/headroom/"), root
+          assert root and root.startswith("/snap/" + os.environ["SNAP_NAME_EXPECTED"] + "/"), root
           assert privileged.helper_path().startswith(root + "/"), privileged.helper_path()
           assert privileged.helper_installed(), "helper must be root-owned, not writable, with pkexec present"
           data = registry.default_data_dir()
@@ -84,14 +85,21 @@ jobs:
           reg = registry.load_registry(data, custom_dir="", discover=False, strict=True)
           print("cleaners", len(reg.cleaners), "options", len(reg.options()))
           assert len(reg.cleaners) > 50
-          EOF'
+          EOF
+          home=$(mktemp -d)
+          HOME="$home" SNAP_NAME_EXPECTED="$name" GI_TYPELIB_PATH="$snap/usr/lib/$arch/girepository-1.0" \
+            "$base/lib64/ld-linux-x86-64.so.2" --library-path "$base/lib/$arch:$base/usr/lib/$arch" \
+            "$base/usr/bin/python3.10" -I -c \
+            'import sys; sys.path.insert(0, sys.argv.pop(1)); exec(open(sys.argv[1]).read())' \
+            "$snap/usr/lib/python3/dist-packages" "$RUNNER_TEMP/smoke.py"
           rm -rf "$home"
 
       - name: Smoke test the app window (headless, temporary HOME)
         run: |
           home=$(mktemp -d)
           set +e
-          HOME="$home" HEADROOM_UPDATE_CHECK=0 timeout 20 dbus-run-session -- xvfb-run -a /snap/bin/headroom 2> err.txt
+          name=$(sed -n 's/^name: //p' snap/snapcraft.yaml)
+          HOME="$home" HEADROOM_UPDATE_CHECK=0 timeout 20 dbus-run-session -- xvfb-run -a "/snap/bin/$name" 2> err.txt
           rc=$?
           set -e
           cat err.txt
@@ -99,7 +107,6 @@ jobs:
           # 124: still running when the timeout stopped it, i.e. the window came up and stayed up
           test "$rc" -eq 124
           ! grep -q "Traceback" err.txt
-
 
   publish:
     needs: build

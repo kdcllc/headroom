@@ -122,14 +122,22 @@ def test_snapcraft_version_comes_from_the_package():
 
 
 def test_snapcraft_stages_the_tested_toolkit_stack():
-    for pkg in ("python3", "python3-gi", "gir1.2-gtk-4.0", "gir1.2-adw-1", "libadwaita-1-0"):
+    for pkg in ("python3-gi", "gir1.2-gtk-4.0", "gir1.2-adw-1", "libadwaita-1-0"):
         assert re.search(rf"^      - {re.escape(pkg)}$", SNAPCRAFT, re.M), pkg
+    # python3.10 is in the core22 base, so snapcraft would drop it anyway: the launcher uses core22's
+    assert not re.search(r"^      - python3(\.10)?$", SNAPCRAFT, re.M)
     assert "enable-patchelf" in SNAPCRAFT
+    # snapcraft skips patchelf for any part that overrides prime
+    assert not re.search(r"^    override-prime:", SNAPCRAFT, re.M)
 
 
-def test_launcher_runs_the_snap_python_isolated_without_ld_library_path():
+def test_launcher_runs_core22_python_through_core22_loader_isolated():
     assert LAUNCHER.startswith("#!/bin/sh\n")
-    assert 'exec "$SNAP/usr/bin/python3" -I -m headroom "$@"' in LAUNCHER
+    assert "base=/snap/core22/current\n" in LAUNCHER
+    assert 'exec "$base/lib64/ld-linux-x86-64.so.2" --library-path "$base/lib/$arch:$base/usr/lib/$arch"' in LAUNCHER
+    assert '"$base/usr/bin/python3.10" -I -c' in LAUNCHER
+    assert 'runpy.run_module("headroom", run_name="__main__", alter_sys=True)' in LAUNCHER
+    assert '"$SNAP/usr/lib/python3/dist-packages" "$@"' in LAUNCHER
     exported = re.findall(r"^export (\w+)=", LAUNCHER, re.M)
     assert exported and not {"LD_LIBRARY_PATH", "PYTHONPATH", "PYTHONHOME", "LD_PRELOAD"} & set(exported)
     assert os.access(ROOT / "snap" / "local" / "headroom-launcher", os.X_OK)
@@ -183,9 +191,11 @@ def test_gui_launches_go_through_the_env_restoring_helper():
 
 
 # ------------------------------------------------------------- snapcraft build steps
-def _scriptlet(name):
-    m = re.search(rf"^    {name}: \|\n((?:      .*\n|\n)+)", SNAPCRAFT, re.M)
-    assert m, name
+def _scriptlet(name, part="headroom"):
+    body = re.search(rf"^  {part}:\n((?:    .*\n|      .*\n|\n)+?)(?=^  \S|\Z)", SNAPCRAFT, re.M)
+    assert body, part
+    m = re.search(rf"^    {name}: \|\n((?:      .*\n|\n)+)", body.group(1), re.M)
+    assert m, (part, name)
     return m.group(1)
 
 
@@ -197,12 +207,21 @@ def test_override_build_uses_pre_organize_paths():
     assert "$CRAFT_PART_INSTALL/helper/headroom-helper" in script
 
 
-def test_override_prime_builds_an_svg_capable_loader_cache():
-    script = _scriptlet("override-prime")
+def test_runtime_build_makes_an_svg_capable_loader_cache_for_this_snap():
+    script = _scriptlet("override-build", part="runtime")
+    assert 'cd "$CRAFT_PART_INSTALL"' in script
     assert "/usr/lib/x86_64-linux-gnu/gdk-pixbuf-2.0/gdk-pixbuf-query-loaders" in script
+    assert "/snap/$CRAFT_PROJECT_NAME/current/" in script and "/snap/headroom/" not in script
     assert "grep -q 'svg'" in script and "|| true" not in script
     for pkg in ("libglib2.0-bin", "libgdk-pixbuf-2.0-0", "librsvg2-common", "shared-mime-info"):
         assert re.search(rf"^      - {re.escape(pkg)}\s", SNAPCRAFT, re.M), pkg
+
+
+def test_workflows_take_the_snap_name_from_snapcraft_yaml():
+    for name in ("snap.yml", "snap-promote.yml"):
+        text = (WORKFLOWS / name).read_text()
+        assert "sed -n 's/^name: //p' snap/snapcraft.yaml" in text, name
+        assert "/snap/headroom" not in text and "snapcraft release headroom" not in text, name
 
 
 # ------------------------------------------------------------- store credentials split

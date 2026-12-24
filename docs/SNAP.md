@@ -6,7 +6,7 @@ The repository builds a **classic** snap (`snap/snapcraft.yaml`). CI builds it a
 
 1. Sign in at <https://snapcraft.io/account> with the publisher account (King David Consulting LLC).
 2. Register `headroom` at <https://snapcraft.io/register-snap> (or `snapcraft register headroom`).
-   - If the name is taken, pick another one (for example `headroom-cleaner`). Change `name:` in `snap/snapcraft.yaml`, the `/snap/headroom/` paths in `.github/workflows/snap.yml` and the `test_snapcraft_is_classic_on_core22` assertion in `tests/test_snap.py` to match.
+   - The name `headroom` is taken, so register another one (for example `headroom-cleaner`). Change `name:` in `snap/snapcraft.yaml` and the `name: headroom` assertion in `tests/test_snap.py` (`test_snapcraft_is_classic_on_core22`). The workflows, the build and the code read the name from `snapcraft.yaml` or accept any snap name. Use the new name in every `snapcraft` command and store URL below.
 
 ## 2. Request classic confinement
 
@@ -80,7 +80,7 @@ sudo snap install --classic --dangerous ./headroom_*_amd64.snap
 
 ## How the snap differs from the .deb
 
-- **The toolkit stack is staged in the snap.** Python 3.10, PyGObject, GTK 4.6 and libadwaita 1.1 come from the Ubuntu 22.04 archive. `enable-patchelf` points them at the core22 base, so the launcher needs no `LD_LIBRARY_PATH`. Headroom gives the cleaning tools it runs (`docker`, `apt`, `pkexec`) a fixed, filtered environment. Host apps it opens, such as the browser, the file manager and Disk Usage Analyzer, get the host's values back: the launcher saves them as `HEADROOM_HOST_*`, and `headroom/interfaces/gtk/launch.py` restores them.
+- **The toolkit stack.** PyGObject, GTK 4.6 and libadwaita 1.1 come from the Ubuntu 22.04 archive, staged in the snap. Python 3.10 is the core22 base's (snapcraft never stages packages the base already ships). The launcher runs it through core22's own loader with `--library-path`, and `enable-patchelf` points the staged libraries at the snap and core22, so no `LD_LIBRARY_PATH` is set. Headroom gives the cleaning tools it runs (`docker`, `apt`, `pkexec`) a fixed, filtered environment. Host apps it opens, such as the browser, the file manager and Disk Usage Analyzer, get the host's values back: the launcher saves them as `HEADROOM_HOST_*`, and `headroom/interfaces/gtk/launch.py` restores them.
 - **Detection doesn't trust the environment.** Headroom knows it is running from a snap from its own file location (`headroom/infrastructure/packaging.py`), never from `$SNAP`.
 - **The root helper is the copy inside the snap.** It is root-owned and read-only on squashfs. It runs with the host's `/usr/bin/python3`. A snap can't install a polkit policy, so the password prompt is polkit's generic one.
 - **Updates come from snapd.** The in-app GitHub update check is off.

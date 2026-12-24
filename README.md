@@ -146,7 +146,7 @@ Once the snap is published (see [docs/SNAP.md](docs/SNAP.md)):
 sudo snap install headroom --classic
 ```
 
-The snap is a **classic** snap: it runs the same Python 3.10, GTK 4.6 and libadwaita 1.1 stack Headroom is tested on, staged from the Ubuntu 22.04 archive, and cleans your system exactly like the `.deb`. Differences:
+The snap is a **classic** snap: it runs the same stack Headroom is tested on (the core22 base's Python 3.10, plus GTK 4.6 and libadwaita 1.1 staged from the Ubuntu 22.04 archive) and cleans your system exactly like the `.deb`. Differences:
 
 - snapd updates it from the Snap Store, so the in-app GitHub update check, banner and **Check for Updates** are turned off;
 - system cleaning runs the root helper shipped inside the snap (`/snap/headroom/<revision>/usr/libexec/headroom/headroom-helper`). A snap can't install a polkit policy, so the password prompt is polkit's generic "run as the super user" dialog rather than Headroom's own message;

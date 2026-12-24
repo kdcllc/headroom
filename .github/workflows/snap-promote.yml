@@ -27,6 +27,8 @@ jobs:
       SNAPCRAFT_STORE_CREDENTIALS: ${{ secrets.SNAPCRAFT_STORE_CREDENTIALS_STABLE }}
       REVISION: ${{ inputs.revision }}
     steps:
+      - uses: actions/checkout@v4
+
       - name: Check inputs and credentials
         run: |
           if [ -z "$SNAPCRAFT_STORE_CREDENTIALS" ]; then
@@ -43,9 +45,10 @@ jobs:
 
       - name: Release to stable
         run: |
+          NAME=$(sed -n 's/^name: //p' snap/snapcraft.yaml)
           if [ -n "$REVISION" ]; then
-            snapcraft release headroom "$REVISION" stable
+            snapcraft release "$NAME" "$REVISION" stable
           else
-            snapcraft promote headroom --from-channel latest/edge --to-channel latest/stable --yes
+            snapcraft promote "$NAME" --from-channel latest/edge --to-channel latest/stable --yes
           fi
-          snapcraft status headroom
+          snapcraft status "$NAME"
