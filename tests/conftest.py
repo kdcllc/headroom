@@ -34,6 +34,80 @@ def _no_host_tool_lookup():
         yield
 
 
+# SafetyPolicy never lists the real /media/<user> mounts. Patched at import time because some test
+# modules build a policy at collection time (before any fixture runs); a test may monkeypatch it again.
+from headroom.domain.paths import SafetyPolicy  # noqa: E402
+
+SafetyPolicy._removable_trash_roots = lambda self: []  # type: ignore[method-assign]
+
+
+@pytest.fixture(autouse=True)
+def _probe_paths_stay_in_tmp(tmp_path_factory, monkeypatch):
+    """No test reads, stats or sizes a real ``probe_paths`` entry (e.g. /usr/share/ollama).
+
+    Any probe path outside pytest's base temp dir is redirected to a nonexistent path inside it.
+    """
+    import dataclasses
+
+    from headroom.infrastructure import scanner
+
+    base = os.path.normpath(str(tmp_path_factory.getbasetemp().resolve()))
+    real = scanner._size_probe
+
+    def inside(p):
+        return os.path.normpath(p).startswith(base + os.sep)
+
+    def guarded(result, option, ctx):
+        if option.probe_paths and not all(inside(p) for p in option.probe_paths):
+            safe = [p if inside(p) else os.path.join(base, "_no_real_probe_path") for p in option.probe_paths]
+            option = dataclasses.replace(option, probe_paths=safe)
+        return real(result, option, ctx)
+
+    monkeypatch.setattr(scanner, "_size_probe", guarded)
+
+
+_GUARDED_TOOLS = frozenset(
+    {
+        "docker",
+        "podman",
+        "hf",
+        "huggingface-cli",
+        "ollama",
+        "rustup",
+        "bazel",
+        "bazelisk",
+        "conan",
+        "ccache",
+        "sccache",
+        "deno",
+        "bun",
+        "mise",
+        "pre-commit",
+    }  # fmt: skip
+)
+
+
+@pytest.fixture(autouse=True)
+def _no_real_cleaning_tools(request, monkeypatch):
+    """No test executes a real external cleaning/inspection tool through ``commands.run``.
+
+    A guarded argv returns a failed CommandResult without running; tests that patch
+    ``commands.run`` themselves override this. tests/test_commands.py tests ``run`` itself.
+    """
+    if request.node.fspath.basename == "test_commands.py":
+        return
+    from headroom.infrastructure import commands
+
+    real = commands.run
+
+    def guarded(argv, *args, **kwargs):
+        if isinstance(argv, list) and argv and isinstance(argv[0], str) and os.path.basename(argv[0]) in _GUARDED_TOOLS:
+            return commands.CommandResult(argv, -1, "", "blocked: real tool run in tests")
+        return real(argv, *args, **kwargs)
+
+    monkeypatch.setattr(commands, "run", guarded)
+
+
 @pytest.fixture
 def real_tool_cache_dir():
     """Opt out of the host-independence guard (request this fixture to call the real lookup)."""

@@ -46,8 +46,13 @@ def info_text(r: ScanResult) -> str:
         "caution": _("Caution: visible side effects such as re-downloads, lost UI state or extension data."),
         "advanced": _("Advanced: possible data loss or system impact. Read the description carefully."),
     }[r.rating]
-    lines = [f"<b>{esc(r.cleaner.label)} › {esc(r.label)}</b>", esc(r.option.description), "",
-             f"<i>{esc(reason)}</i>", ""]
+    lines = [
+        f"<b>{esc(r.cleaner.label)} › {esc(r.label)}</b>",
+        esc(r.option.description),
+        "",
+        f"<i>{esc(reason)}</i>",
+        "",
+    ]
     if r.unavailable:
         lines += [f"<b>{esc(_('Not available:'))}</b> {esc(r.unavailable)}", ""]
     if r.commands:
@@ -61,17 +66,31 @@ def info_text(r: ScanResult) -> str:
     if r.option.targets:
         lines.append(f"<b>{esc(_('Locations'))}</b>")
         for t in r.option.targets[:12]:
-            mode = {"contents": _("contents of"), "glob": _("matches of"), "dir": _("folder"),
-                    "truncate": _("empty file"), "file": _("file")}.get(t.mode, t.mode)
+            mode = {
+                "contents": _("contents of"),
+                "glob": _("matches of"),
+                "dir": _("folder"),
+                "truncate": _("empty file"),
+                "file": _("file"),
+            }.get(t.mode, t.mode)
             lines.append(f"{esc(mode)} <tt>{esc(t.path)}</tt>")
         if len(r.option.targets) > 12:
             lines.append(esc(_("…and {n} more").format(n=len(r.option.targets) - 12)))
     if r.option.probe_paths and r.option.report_only:
         lines += [f"<tt>{esc(p)}</tt>" for p in r.option.probe_paths]
     if r.entries:
-        lines += ["", esc(_("{n} items, {files} files, {size} on disk ({apparent} apparent), newest {age}").format(
-            n=len(r.entries), files=r.count, size=fmt_size(r.size),
-            apparent=fmt_size(r.apparent), age=fmt_age(r.mtime)))]
+        lines += [
+            "",
+            esc(
+                _("{n} items, {files} files, {size} on disk ({apparent} apparent), newest {age}").format(
+                    n=len(r.entries),
+                    files=r.count,
+                    size=fmt_size(r.size),
+                    apparent=fmt_size(r.apparent),
+                    age=fmt_age(r.mtime),
+                )
+            ),
+        ]
     if r.requires_app_closed or r.running_now:
         lines.append(esc(_("The application must be closed.")))
     if r.running_now:
@@ -111,8 +130,9 @@ class OptionRow(Adw.ActionRow):
         self.info_label.set_margin_bottom(6)
         self.info_label.set_margin_start(6)
         self.info_label.set_margin_end(6)
-        scroller = Gtk.ScrolledWindow(propagate_natural_height=True, max_content_height=420,
-                                      hscrollbar_policy=Gtk.PolicyType.NEVER)
+        scroller = Gtk.ScrolledWindow(
+            propagate_natural_height=True, max_content_height=420, hscrollbar_policy=Gtk.PolicyType.NEVER
+        )
         scroller.set_child(self.info_label)
         pop.set_child(scroller)
         self.info.set_popover(pop)
@@ -137,16 +157,15 @@ class OptionRow(Adw.ActionRow):
         self.set_subtitle(sub)
         if r.option.note == "setting":
             self.size_label.set_label(_("setting"))
-        elif r.option.report_only:
+        elif r.is_report_only:
             self.size_label.set_label(fmt_size(r.size, r.size_known, r.approximate))
         else:
             self.size_label.set_label(fmt_size(r.size, r.size_known, r.approximate))
-        self.size_label.set_tooltip_text(
-            _("Apparent size: {s}").format(s=fmt_size(r.apparent)) if r.apparent else None)
+        self.size_label.set_tooltip_text(_("Apparent size: {s}").format(s=fmt_size(r.apparent)) if r.apparent else None)
         self.lock.set_visible(bool(r.root_actions) or r.option.root)
         self.info_label.set_markup(info_text(r))
         self.check.set_sensitive(r.selectable)
-        self.check.set_visible(not r.option.report_only)
+        self.check.set_visible(not r.is_report_only)
         self.sync_check()
 
     def sync_check(self) -> None:
@@ -175,8 +194,9 @@ class AppRow(Adw.ExpanderRow):
         self.add_prefix(self.check)
         self.warn = Gtk.Image(icon_name="dialog-warning-symbolic", valign=Gtk.Align.CENTER)
         self.warn.add_css_class("running-warning")
-        self.warn.set_tooltip_text(_("{app} is running. Close it before cleaning its caches.").format(
-            app=cleaner.label))
+        self.warn.set_tooltip_text(
+            _("{app} is running. Close it before cleaning its caches.").format(app=cleaner.label)
+        )
         self.warn.set_visible(False)
         self.add_action(self.warn)
         self.total = 0
@@ -243,8 +263,9 @@ class CategoryPage(Gtk.Box):
         self.append(self.stack)
         self.stack.set_vexpand(True)
 
-        self.empty = Adw.StatusPage(icon_name="edit-find-symbolic", title=category,
-                                    description=_("Press Scan to look for cleanable data."))
+        self.empty = Adw.StatusPage(
+            icon_name="edit-find-symbolic", title=category, description=_("Press Scan to look for cleanable data.")
+        )
         self.stack.add_named(self.empty, "empty")
 
         scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, vexpand=True)

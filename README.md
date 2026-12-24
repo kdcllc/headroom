@@ -35,10 +35,10 @@ Project site: <https://kdcllc.github.io/headroom/>
 ## Features
 
 - **🔍 Real on-disk sizes**: sizes come from allocated blocks with hard links counted once, so the numbers match what you actually get back.
-- **🧹 66 cleaners, 175 options**: VS Code, Cursor and other Electron apps, browsers, JetBrains, pip/uv/Poetry/npm/Yarn/pnpm/Cargo/Go/Maven/Gradle/NuGet/conda caches, Hugging Face models, logs and the journal, APT, old snap revisions, Docker, Flatpak and the Trash. See [docs/CLEANERS.md](docs/CLEANERS.md).
+- **🧹 82 cleaners, 199 options**: VS Code, Cursor and other Electron apps, browsers (including Chrome/Edge on-device AI models), JetBrains, pip/uv/Poetry/npm/Yarn/pnpm/Bun/Deno/Cargo/Go/Maven/Gradle/NuGet/conda caches, ccache/sccache/Bazel/Conan/vcpkg/pre-commit/mise, Hugging Face, Ollama and LM Studio models, rustup toolchains, coding-agent logs, Steam caches, logs and the journal, APT, old snap revisions, Docker and rootless Podman, Flatpak and the Trash. See [docs/CLEANERS.md](docs/CLEANERS.md).
 - **🚦 Safe / Caution / Advanced ratings**: only Safe items whose app is not running are pre-selected; riskier items need extra confirmation.
 - **👀 Preview before cleaning**: every path, size and date, plus the exact command line of any tool command. Search it, untick rows and export the list.
-- **🛡️ Allow-list and deny-list safety**: deletion only below known cache roots; your keys, keyrings, browser profiles, editor settings and documents are never touched.
+- **🛡️ Allow-list and deny-list safety**: deletion only below known cache roots; your keys, keyrings, browser and mail profiles, editor settings, coding-agent auth, memory and transcripts, installed tool binaries and documents are never touched.
 - **🔗 No symlink following**: removal is fd-based with `O_NOFOLLOW`, and each entry is re-checked at delete time.
 - **🏃 Running-app detection**: items belonging to a running app are held back; Headroom never kills processes.
 - **🗑️ Trash with Undo**: Downloads, large files and project junk go to the Trash; permanent deletion is a separate, confirmed action.
@@ -230,9 +230,11 @@ The full list of every cleaner, path, method and rating is generated from the re
 ## Safety model
 
 - **Allow-list roots.** Deletion is possible only below known cache roots: `~/.cache`, `~/.var/app`, `~/snap`, known `~/.config/<App>` folders, the developer-cache roots, Downloads and the Trash. User-selected project roots are added for finder results only. `is_within()` resolves the root with `realpath` and uses `commonpath`; a candidate whose parent resolves outside its root is refused.
-- **Deny-list wins** over everything: `$HOME`, `~/.ssh`, `~/.gnupg`, keyrings, Firefox profiles, editor `settings.json` / `keybindings.json` / `snippets` / `profiles` / `globalStorage` (only `state.vscdb.backup` is offered), `~/.vscode-shared`, `~/Documents`, `~/Pictures`, `~/Desktop`, `/etc`, `/usr`, `/boot`, `/var/lib/dpkg`, `/var/lib/docker`, `/var/cache/debconf`, and every mount point.
+- **Deny-list wins** over everything: `$HOME`, `~/.ssh`, `~/.gnupg`, keyrings, Firefox profiles (deb, snap and Flatpak), Thunderbird profiles, `~/.cargo/bin`, `~/go/bin`, coding-agent auth/memory/transcripts (`~/.claude`, `~/.codex` auth and sessions, `~/.gemini`, `~/.copilot` except its logs), LM Studio conversations and presets, the Ollama key, credential-like files anywhere under `~/.cache` (`auth.json`, `*credentials*`, `*.pem`, tokens), editor `settings.json` / `keybindings.json` / `snippets` / `profiles` / `globalStorage` (only `state.vscdb.backup` is offered), `~/.vscode-shared`, `~/Documents`, `~/Pictures`, `~/Desktop`, `/etc`, `/usr`, `/boot`, `/var/lib/dpkg`, `/var/lib/docker`, `/var/cache/debconf`, and every mount point.
 - **No symlink following.** Scanning uses `scandir(follow_symlinks=False)` and a custom glob that never follows symlinks for wildcard parts. Removal works relative to a parent directory fd opened with `O_NOFOLLOW`; its real location is checked through `/proc/self/fd`. Symlinks are unlinked, never followed. Removal never crosses filesystems (`st_dev`).
 - **Re-validation at delete time.** Each entry is re-`lstat`ed and re-checked against the allow/deny lists. An entry is skipped if its type changed since the scan (for example, a directory swapped for a symlink) or if a directory's inode changed.
+- **Per-item tool commands.** Ollama models, rustup toolchains and Bazel output bases are removed only through the tool itself (`ollama rm <model>`, `rustup toolchain uninstall <toolchain>`, `bazel --output_base=<base> clean --expunge`). The argument comes from the scanned entry, is checked against a strict pattern and re-derived at clean time, and is never passed through a shell. The default and pinned rustup toolchains are never offered. `bazel clean --expunge` runs in the owning workspace, so it reads that workspace's `.bazelrc` (and bazelisk's version pin); orphaned output bases are shown as size only.
+- **Version gates and size-only rows.** Docker volume pruning is offered only on Engine 23+ (API 1.42) and `hf cache prune` only with `hf` 1.0+; when the version can't be read the option stays unavailable. Rows such as system-wide Ollama models and coding-agent transcripts show their size but can never be selected or cleaned.
 - **Real sizes**: `st_blocks × 512`, with hard links counted once; the apparent size is shown in a tooltip. Removing one of several hard links counts as 0 bytes freed.
 - **One error never aborts a run.** Each failure is counted, logged and shown per item.
 - **No shell anywhere.** Every subprocess call uses argv lists, `shell=False`, a timeout and `LANG=C`.
@@ -327,8 +329,8 @@ Threading: workers never touch GTK. Results go to the main loop with `GLib.idle_
 
 ```sh
 make venv        # uv venv on /usr/bin/python3 with --system-site-packages (sees apt's gi) + pytest, ruff, pyright, import-linter, vulture
-make test        # 571 unit tests (no GTK needed)
-make test-ui     # 81 GUI tests under xvfb (GDK_BACKEND=x11)
+make test        # 718 unit tests (no GTK needed)
+make test-ui     # 82 GUI tests under xvfb (GDK_BACKEND=x11)
 make lint        # ruff + desktop-file-validate + appstreamcli
 make design      # design gate: pyright, import-linter layer contracts, layout, dead code
 make docs        # regenerate docs/CLEANERS.md
@@ -386,14 +388,14 @@ Headroom has to read and delete other apps' data across `$HOME`, call host tools
 ## What was verified (and what wasn't)
 
 **Verified by running, on this Ubuntu 22.04.5 machine:**
-- 571 unit tests and 81 GUI tests (Xvfb, X11) pass. ruff is clean, `desktop-file-validate` reports only a hint about the spec's `Categories` line, and `appstreamcli validate` passes.
+- 718 unit tests and 82 GUI tests (Xvfb, X11) pass. ruff is clean, `desktop-file-validate` reports only a hint about the spec's `Categories` line, and `appstreamcli validate` passes.
 - A read-only scan of a real developer home took about 30 s and found, for example, 22 GB of uv cache, 20 GB of pip cache, 16 GB of Docker build cache, a 26 GB old VS Code Insiders snap revision, and a 22.7 GB Cursor `globalStorage` (report-only).
 - A full UI flow in a throwaway `$HOME`:
   - Dry run changed nothing.
   - The real clean removed exactly the selected items; `settings.json` and `state.vscdb` were untouched, and `.xsession-errors` was truncated, not deleted.
   - The confirmation stayed disabled until the checkboxes were ticked and `DELETE` was typed.
   - All worker callbacks ran on the main thread.
-- `scripts/build-deb.sh` builds the `.deb` (dpkg-deb only). Its contents and permissions were inspected; the packaged registry loads 66 cleaners / 175 options, and the packaged helper refuses to run without root.
+- `scripts/build-deb.sh` builds the `.deb` (dpkg-deb only). Its contents and permissions were inspected; the packaged registry loaded 66 cleaners / 175 options when last built (the current source registry loads 82 / 199), and the packaged helper refuses to run without root.
 
 **Not verified here** (see TESTING.md for the manual matrix):
 - **Real `pkexec` runs of the helper.** The helper wasn't installed system-wide here; all its actions are unit-tested with a mocked `subprocess.run` and temporary directories.

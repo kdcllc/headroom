@@ -18,8 +18,13 @@ def _write_def(d, name, obj):
 
 
 def _minimal(**over):
-    opt = {"id": "x.cache", "label": "X", "description": "", "rating": "safe",
-           "targets": [{"mode": "contents", "path": "~/.cache/x"}]}
+    opt = {
+        "id": "x.cache",
+        "label": "X",
+        "description": "",
+        "rating": "safe",
+        "targets": [{"mode": "contents", "path": "~/.cache/x"}],
+    }
     opt.update(over.pop("option", {}))
     d = {"id": "x", "label": "X", "category": "User Caches", "options": [opt]}
     d.update(over)
@@ -32,10 +37,22 @@ def test_builtin_registry_loads_strict(home):
     ids = [o.id for o in reg.options()]
     assert len(ids) == len(set(ids))
     # spot-check §4 coverage
-    for oid in ("cursor.cached_data", "cursor.workspace_stale", "vscode.cache",
-                "vscode-insiders.old_extensions", "firefox.cache", "chrome.cache",
-                "apt.clean", "journal.vacuum", "snap.disabled", "docker.volumes",
-                "trash.home", "go.modcache", "huggingface.models", "cursor.global_storage_backup"):
+    for oid in (
+        "cursor.cached_data",
+        "cursor.workspace_stale",
+        "vscode.cache",
+        "vscode-insiders.old_extensions",
+        "firefox.cache",
+        "chrome.cache",
+        "apt.clean",
+        "journal.vacuum",
+        "snap.disabled",
+        "docker.volumes",
+        "trash.home",
+        "go.modcache",
+        "huggingface.models",
+        "cursor.global_storage_backup",
+    ):
         assert oid in ids, oid
     cats = {c.category for c in reg.cleaners}
     assert cats <= set(registry.CATEGORIES)
@@ -69,23 +86,27 @@ def test_bad_json(home, tmp_path):
         load_registry(str(d), custom_dir="", discover=False, strict=True)
 
 
-@pytest.mark.parametrize("over,msg", [
-    ({"option": {"rating": "yolo"}}, "unknown rating"),
-    ({"option": {"method": "shred"}}, "unknown method"),
-    ({"option": {"targets": [{"mode": "nuke", "path": "~/.cache/x"}]}}, "unknown mode"),
-    ({"option": {"targets": [{"mode": "contents", "path": "~/projects"}]}}, "outside the allow-list"),
-    ({"option": {"targets": [{"mode": "contents", "path": "~/.ssh"}]}}, "deny-list"),
-    ({"option": {"targets": [{"mode": "contents", "path": "/etc"}]}}, "deny-list"),
-    ({"option": {"targets": [{"mode": "contents", "path": "~/.cache/../.ssh"}]}}, "'..'"),
-    ({"option": {"targets": [{"mode": "glob", "path": "~/.local/share/**/x"}]}}, r"'\*\*'"),
-    ({"option": {"command": "rm -rf /"}}, "allow-list"),
-    ({"option": {"root": True, "method": "root_action", "root_action": {"id": "shell"},
-                 "targets": []}}, "unknown root action"),
-    ({"option": {"targets": [{"mode": "contents", "path": "~/.cache/x", "selector": "evil"}]}},
-     "unknown selector"),
-    ({"category": "Nope"}, "unknown category"),
-    ({"id": "Bad Id!"}, "bad cleaner id"),
-])
+@pytest.mark.parametrize(
+    "over,msg",
+    [
+        ({"option": {"rating": "yolo"}}, "unknown rating"),
+        ({"option": {"method": "shred"}}, "unknown method"),
+        ({"option": {"targets": [{"mode": "nuke", "path": "~/.cache/x"}]}}, "unknown mode"),
+        ({"option": {"targets": [{"mode": "contents", "path": "~/projects"}]}}, "outside the allow-list"),
+        ({"option": {"targets": [{"mode": "contents", "path": "~/.ssh"}]}}, "deny-list"),
+        ({"option": {"targets": [{"mode": "contents", "path": "/etc"}]}}, "deny-list"),
+        ({"option": {"targets": [{"mode": "contents", "path": "~/.cache/../.ssh"}]}}, "'..'"),
+        ({"option": {"targets": [{"mode": "glob", "path": "~/.local/share/**/x"}]}}, r"'\*\*'"),
+        ({"option": {"command": "rm -rf /"}}, "allow-list"),
+        (
+            {"option": {"root": True, "method": "root_action", "root_action": {"id": "shell"}, "targets": []}},
+            "unknown root action",
+        ),
+        ({"option": {"targets": [{"mode": "contents", "path": "~/.cache/x", "selector": "evil"}]}}, "unknown selector"),
+        ({"category": "Nope"}, "unknown category"),
+        ({"id": "Bad Id!"}, "bad cleaner id"),
+    ],
+)
 def test_validation_rejects(home, tmp_path, over, msg):
     d = tmp_path / "defs"
     _write_def(d, "x.json", _minimal(**over))
@@ -105,17 +126,22 @@ def test_custom_definitions_restricted(home, tmp_path):
     builtin = tmp_path / "defs"
     _write_def(builtin, "x.json", _minimal())
     custom = tmp_path / "custom"
-    ok = _minimal(id="mine", option={"id": "mine.junk", "rating": "caution",
-                                     "targets": [{"mode": "contents", "path": "~/myapp/cache"}]})
+    ok = _minimal(
+        id="mine",
+        option={"id": "mine.junk", "rating": "caution", "targets": [{"mode": "contents", "path": "~/myapp/cache"}]},
+    )
     _write_def(custom, "ok.json", ok)
-    safe = _minimal(id="mine2", option={"id": "mine2.junk", "rating": "safe",
-                                        "targets": [{"mode": "contents", "path": "~/other/cache"}]})
+    safe = _minimal(
+        id="mine2",
+        option={"id": "mine2.junk", "rating": "safe", "targets": [{"mode": "contents", "path": "~/other/cache"}]},
+    )
     _write_def(custom, "safe.json", safe)
-    outside = _minimal(id="mine3", option={"id": "mine3.junk", "rating": "caution",
-                                           "targets": [{"mode": "contents", "path": "/opt/x"}]})
+    outside = _minimal(
+        id="mine3",
+        option={"id": "mine3.junk", "rating": "caution", "targets": [{"mode": "contents", "path": "/opt/x"}]},
+    )
     _write_def(custom, "outside.json", outside)
-    cmd = _minimal(id="mine4", option={"id": "mine4.junk", "rating": "caution",
-                                       "command": "npm.clean"})
+    cmd = _minimal(id="mine4", option={"id": "mine4.junk", "rating": "caution", "command": "npm.clean"})
     _write_def(custom, "cmd.json", cmd)
     reg = load_registry(str(builtin), custom_dir=str(custom), discover=False)
     assert reg.cleaner("mine") is not None and reg.cleaner("mine").custom
@@ -152,6 +178,7 @@ def test_electron_autodiscovery(home):
 def test_root_actions_match_helper():
     import importlib.machinery
     import importlib.util
+
     path = os.path.join(os.path.dirname(DATA), "..", "helper", "headroom-helper")
     loader = importlib.machinery.SourceFileLoader("helper_mod", os.path.abspath(path))
     spec = importlib.util.spec_from_loader("helper_mod", loader)
@@ -170,20 +197,33 @@ def test_editor_and_electron_options_require_app_closed(home):
             checked += 1
             assert o.requires_app_closed, o.id
     assert checked
-    for oid in ("vscode.server_bin", "vscode.server_logs", "vscode.server_extensions",
-                "cursor.appimages", "vscode.snap_revisions", "vscode.global_storage_info"):
+    for oid in (
+        "vscode.server_bin",
+        "vscode.server_logs",
+        "vscode.server_extensions",
+        "cursor.appimages",
+        "vscode.snap_revisions",
+        "vscode.global_storage_info",
+    ):
         assert reg.option(oid).requires_app_closed, oid
 
 
 def _opt_raw(**kw):
-    raw = {"id": "g.opt", "label": "G", "description": "", "rating": "caution", "split": True,
-           "targets": [{"mode": "contents", "path": "~/.cache/g"}]}
+    raw = {
+        "id": "g.opt",
+        "label": "G",
+        "description": "",
+        "rating": "caution",
+        "split": True,
+        "targets": [{"mode": "contents", "path": "~/.cache/g"}],
+    }
     raw.update(kw)
     return raw
 
 
 def _parse_group(raw):
     from headroom.domain.paths import SafetyPolicy
+
     reg = registry.Registry(policy=SafetyPolicy())
     return registry._parse_option(raw, "g", {}, reg.policy, False, reg)
 
@@ -223,12 +263,15 @@ def _skipped_ids(reg):
     return {s.split(":", 1)[0] for s in reg.skipped}
 
 
-@pytest.mark.parametrize("env,value,gone", [
-    ("GOCACHE", "/mnt/gc", {"go.build"}),
-    ("GOMODCACHE", "/mnt/gm", {"go.modcache"}),
-    ("HF_HOME", "/mnt/hf", {"huggingface.models", "huggingface.prune", "huggingface.xet"}),
-    ("HF_HUB_CACHE", "/mnt/hfhub", {"huggingface.models", "huggingface.prune"}),
-])
+@pytest.mark.parametrize(
+    "env,value,gone",
+    [
+        ("GOCACHE", "/mnt/gc", {"go.build"}),
+        ("GOMODCACHE", "/mnt/gm", {"go.modcache"}),
+        ("HF_HOME", "/mnt/hf", {"huggingface.models", "huggingface.prune", "huggingface.xet"}),
+        ("HF_HUB_CACHE", "/mnt/hfhub", {"huggingface.models", "huggingface.prune"}),
+    ],
+)
 def test_env_path_outside_allow_list_is_skipped_not_fatal(home, monkeypatch, env, value, gone):
     monkeypatch.setenv(env, value)
     reg = _strict()
@@ -249,8 +292,9 @@ def test_env_path_inside_allow_list_still_loads(home, monkeypatch):
 
 
 def test_tool_resolver_outside_allow_list_is_skipped(home):
-    reg = _strict(resolve_tools=True, tool_resolver=lambda kind: "/mnt/x"
-                  if kind in ("gocache", "yarn_cache") else None)
+    reg = _strict(
+        resolve_tools=True, tool_resolver=lambda kind: "/mnt/x" if kind in ("gocache", "yarn_cache") else None
+    )
     assert reg.errors == []
     assert _skipped_ids(reg) == {"go.build", "yarn.classic"}
     assert reg.option("go.build") is None and reg.option("yarn.classic") is None
@@ -280,28 +324,36 @@ def test_default_load_never_resolves_tools(home, monkeypatch):
 
     def boom(kind):
         raise AssertionError(f"tool probe for {kind}")
+
     monkeypatch.setattr(commands, "tool_cache_dir", boom)
-    reg = _strict()                              # default: resolve_tools=False
+    reg = _strict()  # default: resolve_tools=False
     assert reg.option("go.build") is not None
-    reg = _strict(tool_resolver=boom)            # a resolver alone does not switch it on
+    reg = _strict(tool_resolver=boom)  # a resolver alone does not switch it on
     assert reg.option("go.build").targets[0].path == str(home / ".cache/go-build")
     assert registry.builtin_vars()["gocache"] == [str(home / ".cache/go-build")]
 
 
 def test_resolve_tools_uses_commands_module_attribute(home, monkeypatch):
     from headroom.infrastructure import commands
+
     calls = []
     monkeypatch.setattr(commands, "tool_cache_dir", lambda kind: calls.append(kind))
     _strict(resolve_tools=True)
-    assert sorted(calls) == ["gocache", "gomodcache", "yarn_cache"]   # once each
+    assert sorted(calls) == ["gocache", "gomodcache", "yarn_cache"]  # once each
 
 
 def test_tools_resolved_once_and_only_when_used(home, tmp_path):
     d = tmp_path / "defs"
     _write_def(d, "x.json", _minimal(option={"targets": [{"mode": "contents", "path": "{gocache}"}]}))
     calls = []
-    reg = load_registry(str(d), custom_dir="", discover=False, strict=True, resolve_tools=True,
-                        tool_resolver=lambda kind: calls.append(kind))
+    reg = load_registry(
+        str(d),
+        custom_dir="",
+        discover=False,
+        strict=True,
+        resolve_tools=True,
+        tool_resolver=lambda kind: calls.append(kind),
+    )
     assert calls == ["gocache"]
     assert reg.option("x.cache").targets[0].path == str(home / ".cache/go-build")
 
@@ -312,16 +364,27 @@ def test_tool_resolved_once_across_cleaners(home, tmp_path):
         opt = {"id": f"{cid}.cache", "targets": [{"mode": "contents", "path": "{gocache}"}]}
         _write_def(d, f"{cid}.json", _minimal(option=opt, id=cid))
     calls = []
-    reg = load_registry(str(d), custom_dir="", discover=False, strict=True, resolve_tools=True,
-                        tool_resolver=lambda kind: calls.append(kind))
+    reg = load_registry(
+        str(d),
+        custom_dir="",
+        discover=False,
+        strict=True,
+        resolve_tools=True,
+        tool_resolver=lambda kind: calls.append(kind),
+    )
     assert reg.option("x.cache") is not None and reg.option("y.cache") is not None
     assert calls == ["gocache"]
 
 
 def test_literal_paths_and_custom_cleaners_still_raise(home, tmp_path, monkeypatch):
     d = tmp_path / "defs"
-    _write_def(d, "x.json", _minimal(option={"targets": [
-        {"mode": "contents", "path": "{gocache}"}, {"mode": "contents", "path": "~/projects"}]}))
+    _write_def(
+        d,
+        "x.json",
+        _minimal(
+            option={"targets": [{"mode": "contents", "path": "{gocache}"}, {"mode": "contents", "path": "~/projects"}]}
+        ),
+    )
     monkeypatch.setenv("GOCACHE", "/mnt/gc")
     with pytest.raises(RegistryError, match="outside the allow-list: .*projects"):
         load_registry(str(d), custom_dir="", discover=False, strict=True)
@@ -329,9 +392,14 @@ def test_literal_paths_and_custom_cleaners_still_raise(home, tmp_path, monkeypat
     builtin = tmp_path / "builtin"
     _write_def(builtin, "ok.json", _minimal())
     custom = tmp_path / "custom"
-    _write_def(custom, "c.json", _minimal(id="mine", option={
-        "id": "mine.junk", "rating": "caution",
-        "targets": [{"mode": "contents", "path": "{gocache}"}]}))
+    _write_def(
+        custom,
+        "c.json",
+        _minimal(
+            id="mine",
+            option={"id": "mine.junk", "rating": "caution", "targets": [{"mode": "contents", "path": "{gocache}"}]},
+        ),
+    )
     reg = load_registry(str(builtin), custom_dir=str(custom), discover=False)
     assert reg.cleaner("mine") is None and reg.skipped == []
     assert any("under $HOME" in e for e in reg.errors)
@@ -339,25 +407,34 @@ def test_literal_paths_and_custom_cleaners_still_raise(home, tmp_path, monkeypat
 
 def test_huggingface_prune_option(home):
     from headroom.infrastructure import commands
+
     reg = _strict()
     prune = reg.option("huggingface.prune")
+    # fmt: off
     assert (prune.rating, prune.method, prune.command, prune.command_only) == (
         "caution", "command", "hf.prune", True)
+    # fmt: on
     assert prune.overlap == "hf-hub" == reg.option("huggingface.models").overlap
     assert [t.path for t in prune.targets] == [str(home / ".cache/huggingface/hub")]
     assert "upper bound" in prune.description
     assert commands.COMMANDS["hf.prune"].args == ("cache", "prune", "-y")
-    assert reg.option("yarn.berry").command == "yarn.clean_mirror"
+    assert reg.option("yarn.berry").command is None
     assert reg.option("huggingface.models").targets[0].selector == "hf_models"
 
 
 # --------------------------------------------------- docker.builder_old (G-28)
 def test_docker_builder_old_option(home, monkeypatch):
     from headroom.infrastructure import commands
+
     reg = _strict()
     o = reg.option("docker.builder_old")
     assert (o.label, o.rating, o.method, o.command, o.command_only) == (
-        "Build cache older than 7 days", "safe", "command", "docker.builder_old", True)
+        "Build cache older than 7 days",
+        "safe",
+        "command",
+        "docker.builder_old",
+        True,
+    )
     assert o.overlap == "build-cache" == reg.option("docker.builder").overlap
     assert o.probe == "docker_df:Build Cache"
     assert o.root_fallback == {"id": "docker.builder", "params": {"until_hours": 168}}
@@ -365,24 +442,33 @@ def test_docker_builder_old_option(home, monkeypatch):
     monkeypatch.setattr(commands, "docker_accessible", lambda: True)
     monkeypatch.setattr(commands, "which", lambda tool: f"/usr/bin/{tool}")
     assert commands.resolve("docker.builder_old") == [
-        "/usr/bin/docker", "builder", "prune", "-f", "--filter", "until=168h"]
+        "/usr/bin/docker",
+        "builder",
+        "prune",
+        "-f",
+        "--filter",
+        "until=168h",
+    ]
 
 
 # ------------------------------------------------- field validation (G-21)
-@pytest.mark.parametrize("field,value,name", [
-    ("keep_newest_n", "2", "keep_newest_n"),
-    ("keep_newest_n", -1, "keep_newest_n"),
-    ("keep_newest_n", 1.5, "keep_newest_n"),
-    ("keep_newest_n", True, "keep_newest_n"),
-    ("min_age_days", "30", "min_age_days"),
-    ("min_age_days", "$nope", "min_age_days"),
-    ("min_age_days", -0.5, "min_age_days"),
-    ("min_age_days", True, "min_age_days"),
-    ("exclude", "cache", "exclude"),
-    ("exclude", ["a", 3], "exclude"),
-    ("label", 5, "label"),
-    ("description", ["x"], "description"),
-])
+@pytest.mark.parametrize(
+    "field,value,name",
+    [
+        ("keep_newest_n", "2", "keep_newest_n"),
+        ("keep_newest_n", -1, "keep_newest_n"),
+        ("keep_newest_n", 1.5, "keep_newest_n"),
+        ("keep_newest_n", True, "keep_newest_n"),
+        ("min_age_days", "30", "min_age_days"),
+        ("min_age_days", "$nope", "min_age_days"),
+        ("min_age_days", -0.5, "min_age_days"),
+        ("min_age_days", True, "min_age_days"),
+        ("exclude", "cache", "exclude"),
+        ("exclude", ["a", 3], "exclude"),
+        ("label", 5, "label"),
+        ("description", ["x"], "description"),
+    ],
+)
 def test_field_types_rejected(home, tmp_path, field, value, name):
     for where in ("option", "target"):
         d = tmp_path / f"defs-{where}"
@@ -397,10 +483,19 @@ def test_field_types_rejected(home, tmp_path, field, value, name):
             load_registry(str(d), custom_dir="", discover=False, strict=True)
 
 
-@pytest.mark.parametrize("field,value", [
-    ("keep_newest_n", 0), ("keep_newest_n", 3), ("min_age_days", 0), ("min_age_days", 7),
-    ("min_age_days", 0.5), ("min_age_days", "$history_days"), ("exclude", []), ("exclude", ["a*"]),
-])
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("keep_newest_n", 0),
+        ("keep_newest_n", 3),
+        ("min_age_days", 0),
+        ("min_age_days", 7),
+        ("min_age_days", 0.5),
+        ("min_age_days", "$history_days"),
+        ("exclude", []),
+        ("exclude", ["a*"]),
+    ],
+)
 def test_valid_field_values_load(home, tmp_path, field, value):
     d = tmp_path / "defs"
     _write_def(d, "x.json", _minimal(option={field: value}))
@@ -451,12 +546,20 @@ def test_plain_dir_target_rejected(home, tmp_path):
         load_registry(str(d), custom_dir="", discover=False, strict=True)
 
 
-@pytest.mark.parametrize("target,option", [
-    ({"selector": "snap_old_revisions"}, {}), ({"selector": "versions"}, {}),
-    ({"selector": "stale_workspace"}, {}), ({"selector": "superseded_extensions"}, {}),
-    ({"keep_newest_n": 1}, {}), ({"min_age_days": 30}, {}), ({"versioned": True}, {}),
-    ({}, {"keep_newest_n": 2}), ({}, {"min_age_days": "$history_days"}),
-])
+@pytest.mark.parametrize(
+    "target,option",
+    [
+        ({"selector": "snap_old_revisions"}, {}),
+        ({"selector": "versions"}, {}),
+        ({"selector": "stale_workspace"}, {}),
+        ({"selector": "superseded_extensions"}, {}),
+        ({"keep_newest_n": 1}, {}),
+        ({"min_age_days": 30}, {}),
+        ({"versioned": True}, {}),
+        ({}, {"keep_newest_n": 2}),
+        ({}, {"min_age_days": "$history_days"}),
+    ],
+)
 def test_dir_target_accepted_forms(home, tmp_path, target, option):
     d = tmp_path / "defs"
     raw = _dir_def(**target)
@@ -485,8 +588,15 @@ def test_custom_dir_target_needs_versioned(home, tmp_path):
     custom = tmp_path / "custom"
 
     def mine(cid, **target):
-        return _minimal(id=cid, option={"id": f"{cid}.junk", "rating": "caution", "targets": [
-            {"mode": "dir", "path": f"~/myapp/{cid}/*", **target}]})
+        return _minimal(
+            id=cid,
+            option={
+                "id": f"{cid}.junk",
+                "rating": "caution",
+                "targets": [{"mode": "dir", "path": f"~/myapp/{cid}/*", **target}],
+            },
+        )
+
     _write_def(custom, "plain.json", mine("plain"))
     _write_def(custom, "marked.json", mine("marked", versioned=True))
     reg = load_registry(str(builtin), custom_dir=str(custom), discover=False)

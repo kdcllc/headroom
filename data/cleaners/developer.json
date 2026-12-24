@@ -50,8 +50,8 @@
        "rating": "safe", "command": "yarn.clean",
        "targets": [{"mode": "contents", "path": "{yarn_cache}"}]},
       {"id": "yarn.berry", "label": "Yarn Berry global cache",
-       "description": "~/.yarn/berry/cache. Uses `yarn cache clean --mirror` when yarn is installed.",
-       "rating": "safe", "command": "yarn.clean_mirror",
+       "description": "~/.yarn/berry/cache, the Yarn 4 global cache. Packages are fetched again on the next install.",
+       "rating": "safe",
        "targets": [{"mode": "contents", "path": "~/.yarn/berry/cache"}]}
     ]
   },
@@ -158,7 +158,7 @@
        "rating": "caution", "split": true, "overlap": "hf-hub",
        "targets": [{"mode": "contents", "path": "{hf_hub}", "selector": "hf_models"}]},
       {"id": "huggingface.prune", "label": "Unreferenced revisions (hf cache prune)",
-       "description": "Runs `hf cache prune -y`, which removes only detached (unreferenced) revisions of cached repositories. The size shown is the whole hub cache, an upper bound of what is freed. Only available when the hf tool is installed.",
+       "description": "Runs `hf cache prune -y`, which removes only detached (unreferenced) revisions of cached repositories. The size shown is the whole hub cache, an upper bound of what is freed. Only available when the hf tool is installed; needs hf 1.0+.",
        "rating": "caution", "method": "command", "command": "hf.prune", "command_only": true,
        "overlap": "hf-hub",
        "targets": [{"mode": "contents", "path": "{hf_hub}"}]},
@@ -270,6 +270,121 @@
        "description": "~/.local/share/unity3d/Asset Store-5.x; packages re-download.",
        "rating": "caution",
        "targets": [{"mode": "contents", "path": "~/.local/share/unity3d/Asset Store-5.x"}]}
+    ]
+  }
+  ,{
+    "id": "ollama", "label": "Ollama", "category": "Developer Caches",
+    "options": [
+      {"id": "ollama.models", "label": "Downloaded model",
+       "description": "One row per model:tag in ~/.ollama/models. Removes the model with `ollama rm`; the Ollama server must be running; shared layers are kept while another model uses them. Models re-download (many GB).",
+       "rating": "caution", "split": true, "method": "command", "command": "ollama.rm", "command_only": true,
+       "targets": [{"mode": "dir", "path": "~/.ollama/models", "selector": "ollama_models"}]},
+      {"id": "ollama.service_models", "label": "Models of the Ollama system service — report only",
+       "description": "/usr/share/ollama/.ollama/models is owned by the ollama service user; sizes are shown only if readable. Not deleted by Headroom; use `ollama rm` or remove it as root.",
+       "rating": "caution", "method": "report",
+       "probe_paths": ["/usr/share/ollama/.ollama/models"]}
+    ]
+  },
+  {
+    "id": "lmstudio", "label": "LM Studio", "category": "Developer Caches",
+    "running": {"process_names": ["lm-studio", "LM Studio"]},
+    "options": [{"id": "lmstudio.models", "label": "Downloaded model",
+      "description": "One row per ~/.lmstudio/models/<publisher>/<model>. Deleted permanently; models re-download (many GB). Chats and presets are never touched.",
+      "rating": "caution", "split": true, "requires_app_closed": true,
+      "targets": [{"mode": "glob", "path": "~/.lmstudio/models/*/*"}]}]
+  },
+  {
+    "id": "rustup", "label": "rustup", "category": "Developer Caches",
+    "running": {"process_names": ["rustup", "rustup-init"]},
+    "options": [
+      {"id": "rustup.toolchains", "label": "Installed Rust toolchain",
+       "description": "One row per toolchain in ~/.rustup/toolchains, removed with `rustup toolchain uninstall`. The default, directory-pinned and RUSTUP_TOOLCHAIN toolchains are kept. Re-install with rustup.",
+       "rating": "caution", "split": true, "method": "command", "command": "rustup.uninstall", "command_only": true,
+       "targets": [{"mode": "dir", "path": "~/.rustup/toolchains", "selector": "rustup_toolchains"}]},
+      {"id": "rustup.tmp", "label": "rustup temporary files and downloads",
+       "description": "~/.rustup/tmp and ~/.rustup/downloads. Re-downloaded by the next rustup update.",
+       "rating": "safe", "requires_app_closed": true,
+       "targets": [{"mode": "contents", "path": "~/.rustup/tmp"},
+                   {"mode": "contents", "path": "~/.rustup/downloads"}]}
+    ]
+  },
+  {
+    "id": "bazel", "label": "Bazel", "category": "Developer Caches",
+    "running": {"process_names": ["bazel"]},
+    "options": [{"id": "bazel.output_bases", "label": "Workspace output base",
+      "description": "One row per ~/.cache/bazel/_bazel_{user}/<hash> output base, removed with `bazel clean --expunge` from its workspace. Close the Bazel server first; the next build starts from scratch. Output bases whose workspace is gone are report-only.",
+      "rating": "caution", "split": true, "requires_app_closed": true,
+      "method": "command", "command": "bazel.expunge", "command_only": true,
+      "targets": [{"mode": "dir", "path": "~/.cache/bazel/_bazel_{user}", "selector": "bazel_output_bases"}]}]
+  },
+  {
+    "id": "ccache", "label": "ccache", "category": "Developer Caches",
+    "options": [{"id": "ccache.cache", "label": "Compiler cache",
+      "description": "~/.cache/ccache. Uses `ccache -C` when ccache is installed. Rebuilt by the next compile (slower first build).",
+      "rating": "safe", "command": "ccache.clear",
+      "targets": [{"mode": "contents", "path": "~/.cache/ccache"}]}]
+  },
+  {
+    "id": "sccache", "label": "sccache", "category": "Developer Caches",
+    "options": [{"id": "sccache.cache", "label": "Shared compiler cache",
+      "description": "~/.cache/sccache. Runs `sccache --stop-server` first, then deletes the cache. Rebuilt by the next compile.",
+      "rating": "safe", "command": "sccache.stop",
+      "targets": [{"mode": "contents", "path": "~/.cache/sccache"}]}]
+  },
+  {
+    "id": "bun", "label": "Bun", "category": "Developer Caches",
+    "options": [{"id": "bun.cache", "label": "Bun install cache",
+      "description": "~/.bun/install/cache. Packages re-download on the next install; projects using globalStore need `bun install` again. Hardlinked files free less space than shown.",
+      "rating": "caution",
+      "targets": [{"mode": "contents", "path": "~/.bun/install/cache"}]}]
+  },
+  {
+    "id": "deno", "label": "Deno", "category": "Developer Caches",
+    "options": [{"id": "deno.cache", "label": "Deno cache",
+      "description": "~/.cache/deno (modules, npm packages, compiled code), deleted directly. location_data is kept: it holds scripts' localStorage and Deno KV data (`deno clean` would remove it). Modules re-download on next run.",
+      "rating": "safe",
+      "targets": [{"mode": "contents", "path": "~/.cache/deno", "exclude": ["location_data"]}]}]
+  },
+  {
+    "id": "precommit", "label": "pre-commit", "category": "Developer Caches",
+    "options": [{"id": "precommit.cache", "label": "Hook repositories cache",
+      "description": "~/.cache/pre-commit. Uses `pre-commit gc` when installed. Hook environments are rebuilt on the next run.",
+      "rating": "safe", "command": "precommit.gc",
+      "targets": [{"mode": "contents", "path": "~/.cache/pre-commit"}]}]
+  },
+  {
+    "id": "mise", "label": "mise", "category": "Developer Caches",
+    "options": [{"id": "mise.cache", "label": "mise cache",
+      "description": "~/.cache/mise. Uses `mise cache prune` when installed. Rebuilt on demand; installed tools are not touched.",
+      "rating": "safe", "command": "mise.prune",
+      "targets": [{"mode": "contents", "path": "~/.cache/mise"}]}]
+  },
+  {
+    "id": "conan", "label": "Conan", "category": "Developer Caches",
+    "options": [{"id": "conan.cache", "label": "Conan 2 package cache",
+      "description": "Runs `conan cache clean *` (removes build and source folders and temporary files). ~/.conan2/p is only sized, never deleted by hand. Only available when conan is installed.",
+      "rating": "safe", "method": "command", "command": "conan.clean", "command_only": true,
+      "probe_paths": ["~/.conan2/p"]}]
+  },
+  {
+    "id": "vcpkg", "label": "vcpkg", "category": "Developer Caches",
+    "options": [{"id": "vcpkg.archives", "label": "Binary cache archives",
+      "description": "~/.cache/vcpkg/archives. Packages are rebuilt or re-downloaded on the next install.",
+      "rating": "safe",
+      "targets": [{"mode": "contents", "path": "~/.cache/vcpkg/archives"}]}]
+  },
+  {
+    "id": "agents", "label": "Coding-agent CLIs", "category": "Developer Caches",
+    "options": [
+      {"id": "agents.logs", "label": "Codex and Copilot CLI logs",
+       "description": "~/.codex/log and ~/.copilot/logs. Diagnostic logs; deleted permanently.",
+       "rating": "caution",
+       "targets": [{"mode": "contents", "path": "~/.codex/log"},
+                   {"mode": "contents", "path": "~/.copilot/logs"}]},
+      {"id": "agents.transcripts", "label": "Conversation history — report only",
+       "description": "~/.claude/projects, ~/.codex/sessions and ~/.gemini/tmp hold conversation history used for resume; Claude Code removes transcripts older than cleanupPeriodDays (30 by default); not deleted by Headroom.",
+       "rating": "caution", "method": "report",
+       "probe_paths": ["~/.claude/projects", "~/.codex/sessions", "~/.gemini/tmp"]}
     ]
   }
 ]

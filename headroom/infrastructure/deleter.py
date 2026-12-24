@@ -18,16 +18,19 @@ from collections.abc import Callable
 from typing import Any
 
 from ..domain import paths, planner
+from ..domain.command_specs import render_args
 from ..domain.models import CleanPlan, CleanReport, Entry, ItemResult, PlanItem
 from ..i18n import N_, Msg, MsgMixin, _
-from . import commands, privileged, trash
+from . import commands, privileged, selectors, trash
 from .log import CleanLog
 
-XBEL_EMPTY = ('<?xml version="1.0" encoding="UTF-8"?>\n'
-              '<xbel version="1.0"\n'
-              '      xmlns:bookmark="http://www.freedesktop.org/standards/desktop-bookmarks"\n'
-              '      xmlns:mime="http://www.freedesktop.org/standards/shared-mime-info"\n'
-              '>\n</xbel>\n')
+XBEL_EMPTY = (
+    '<?xml version="1.0" encoding="UTF-8"?>\n'
+    '<xbel version="1.0"\n'
+    '      xmlns:bookmark="http://www.freedesktop.org/standards/desktop-bookmarks"\n'
+    '      xmlns:mime="http://www.freedesktop.org/standards/shared-mime-info"\n'
+    ">\n</xbel>\n"
+)
 
 ProgressFn = Callable[[int, int, str], None]
 
@@ -51,13 +54,15 @@ class _Stats:
     """Counters plus error messages: ``messages`` for display (translated),
     ``log_messages`` the same errors in English for the JSONL log."""
 
-    __slots__ = ("freed", "deleted", "errors", "messages", "log_messages", "cancelled")
+    __slots__ = ("freed", "deleted", "errors", "messages", "log_messages", "cancelled", "kept", "skipped")
 
     def __init__(self) -> None:
         self.freed = 0
         self.deleted = 0
         self.errors = 0
         self.cancelled = False
+        self.kept: list[str] = []  # protected descendants left in place
+        self.skipped = 0
         self.messages: list[str] = []
         self.log_messages: list[str] = []
 
@@ -82,9 +87,24 @@ def _freed_by(st: os.stat_result) -> int:
     return 0
 
 
-def _rm_at(pfd: int, name: str, dev: int, stats: _Stats, depth: int = 0,
-           cancel: threading.Event | None = None) -> bool:
+PROTECTED = N_("protected")
+
+
+def _rm_at(
+    pfd: int,
+    name: str,
+    dev: int,
+    stats: _Stats,
+    depth: int = 0,
+    cancel: threading.Event | None = None,
+    path: str = "",
+    guard: Callable[[str], bool] | None = None,
+) -> bool:
     """Remove *name* inside directory fd *pfd*. Never follows symlinks.
+
+    A descendant for which *guard(path)* is true (deny-list) is kept, counted in
+    ``stats.kept`` and makes this directory (and its parents) stay: that returns False
+    without an error.
 
     *cancel* is checked before every entry, so a cancel stops a large tree
     within one entry; a directory that was not emptied is never removed."""
@@ -129,7 +149,12 @@ def _rm_at(pfd: int, name: str, dev: int, stats: _Stats, depth: int = 0,
         with os.scandir(fd) as it:
             names = [e.name for e in it]
         for child in names:
-            ok = _rm_at(fd, child, dev, stats, depth + 1, cancel) and ok
+            child_path = os.path.join(path, child) if path else ""
+            if guard is not None and path and guard(child_path):
+                stats.kept.append(child_path)
+                ok = False
+                continue
+            ok = _rm_at(fd, child, dev, stats, depth + 1, cancel, child_path, guard) and ok
             if stats.cancelled:
                 break
     except OSError as exc:
@@ -148,14 +173,40 @@ def _rm_at(pfd: int, name: str, dev: int, stats: _Stats, depth: int = 0,
     return True
 
 
+def _collect_protected(
+    path: str, guard: Callable[[str], bool], stats: _Stats, cancel: threading.Event | None = None
+) -> None:
+    """Read-only twin of the removal walk: list the descendants of *path* that would be kept."""
+    stack = [path]
+    while stack:
+        if cancel is not None and cancel.is_set():
+            stats.cancelled = True
+            return
+        try:
+            with os.scandir(stack.pop()) as it:
+                for e in it:
+                    if guard(e.path):
+                        stats.kept.append(e.path)
+                    elif e.is_dir(follow_symlinks=False):
+                        stack.append(e.path)
+        except OSError:
+            continue
+
+
 class Deleter:
-    def __init__(self, policy: paths.SafetyPolicy, *, dry_run: bool = True,
-                 log: CleanLog | None = None, cancel: threading.Event | None = None,
-                 progress: ProgressFn | None = None,
-                 trash_func: Callable[[str], str | None] | None = None,
-                 root_runner: Callable[..., list[dict[str, Any]]] | None = None,
-                 run_command: Callable[..., commands.CommandResult] | None = None,
-                 allow_permanent: bool = False):
+    def __init__(
+        self,
+        policy: paths.SafetyPolicy,
+        *,
+        dry_run: bool = True,
+        log: CleanLog | None = None,
+        cancel: threading.Event | None = None,
+        progress: ProgressFn | None = None,
+        trash_func: Callable[[str], str | None] | None = None,
+        root_runner: Callable[..., list[dict[str, Any]]] | None = None,
+        run_command: Callable[..., commands.CommandResult] | None = None,
+        allow_permanent: bool = False,
+    ):
         self.policy = policy
         self.allow_permanent = allow_permanent  # user content is trashed unless this is set
         self.dry_run = dry_run
@@ -200,8 +251,15 @@ class Deleter:
             return None, Msg(ALREADY_GONE)
         except OSError as exc:
             return None, Msg("{err}", err=exc.strerror or str(exc))
-        kind = ("link" if stat.S_ISLNK(st.st_mode) else "dir" if stat.S_ISDIR(st.st_mode)
-                else "file" if stat.S_ISREG(st.st_mode) else "other")
+        kind = (
+            "link"
+            if stat.S_ISLNK(st.st_mode)
+            else "dir"
+            if stat.S_ISDIR(st.st_mode)
+            else "file"
+            if stat.S_ISREG(st.st_mode)
+            else "other"
+        )
         if kind != e.kind:
             return None, Msg(N_("changed since scan (was {was}, now {now})"), was=e.kind, now=kind)
         if e.ino and e.kind == "dir" and (st.st_dev, st.st_ino) != (e.dev, e.ino):
@@ -228,8 +286,7 @@ class Deleter:
             ok = paths.is_within(real, root_real)
         if not ok:
             os.close(pfd)
-            raise SafetyError(N_("parent of {path} resolved outside its root ({real})"),
-                              path=e.path, real=real)
+            raise SafetyError(N_("parent of {path} resolved outside its root ({real})"), path=e.path, real=real)
         return pfd
 
     # -- actions --------------------------------------------------------------------
@@ -237,6 +294,15 @@ class Deleter:
         oid = item.result.option.id
         if self.cancel.is_set():
             stats.cancelled = True
+            return
+        spec = commands.COMMANDS.get(item.result.option.command or "")
+        if (spec is not None and spec.entry_re) or e.action == "command":
+            # per-entry options are only ever acted on by their command, whatever e.action says
+            self._run_entry_command(e, item, stats)
+            return
+        if e.report_only:
+            stats.error(N_("{path}: {reason}"), path=e.path, reason=N_("report-only"))
+            self._log(oid, "refused", path=e.path, error="report-only")
             return
         st, why = self._check(e)
         if st is None:
@@ -247,6 +313,20 @@ class Deleter:
             stats.error(N_("{path}: {reason}"), path=e.path, reason=why)
             self._log(oid, "refused", path=e.path, error=why.english)
             return
+        guard = self.policy.protected_below()
+        action = e.action
+        if action == "delete" and not self.allow_permanent and planner.is_user_content(item.result, e):
+            action = "trash"
+        if e.kind == "dir" and action in ("delete", "trash") and (self.dry_run or action == "trash"):
+            # read-only walk through the same guard the removal uses
+            found = _Stats()
+            _collect_protected(e.path, guard, found, self.cancel)
+            if found.cancelled:
+                stats.cancelled = True
+                return
+            self._note_kept(oid, stats, found.kept)
+            if found.kept and action == "trash":
+                return  # a tree holding protected items is never moved as a whole
         if self.dry_run:
             stats.freed += e.size
             stats.deleted += e.count
@@ -254,9 +334,7 @@ class Deleter:
             return
         before_err = stats.errors
         before_freed = stats.freed
-        action = e.action
-        if action == "delete" and not self.allow_permanent and planner.is_user_content(item.result, e):
-            action = "trash"
+        before_kept = len(stats.kept)
         try:
             if action == "trash":
                 self._trash(e, item, stats)
@@ -267,9 +345,12 @@ class Deleter:
             else:
                 pfd = self._open_parent(e)
                 try:
-                    _rm_at(pfd, os.path.basename(e.path), st.st_dev, stats, cancel=self.cancel)
+                    _rm_at(
+                        pfd, os.path.basename(e.path), st.st_dev, stats, cancel=self.cancel, path=e.path, guard=guard
+                    )
                 finally:
                     os.close(pfd)
+                self._note_kept(oid, stats, stats.kept[before_kept:], count=False)
                 for comp in e.companions:
                     if stats.cancelled or self.cancel.is_set():
                         stats.cancelled = True
@@ -288,21 +369,129 @@ class Deleter:
         except (OSError, SafetyError) as exc:
             stats.error(N_("{path}: {reason}"), path=e.path, reason=exc)
         if stats.cancelled:
-            self._log(oid, "cancelled", path=e.path, bytes_=stats.freed - before_freed,
-                      action=e.action)
+            self._log(oid, "cancelled", path=e.path, bytes_=stats.freed - before_freed, action=e.action)
             return
         ok = stats.errors == before_err
         # the log keeps English: never built from the translated stats.messages
-        self._log(oid, "ok" if ok else "error", path=e.path, bytes_=stats.freed - before_freed,
-                  action=e.action, error=None if ok else "; ".join(stats.log_messages[-3:]))
+        self._log(
+            oid,
+            "ok" if ok else "error",
+            path=e.path,
+            bytes_=stats.freed - before_freed,
+            action=e.action,
+            error=None if ok else "; ".join(stats.log_messages[-3:]),
+        )
+
+    def _note_kept(self, oid: str, stats: _Stats, kept: list[str], *, count: bool = True) -> None:
+        """Record protected descendants that stay (counted as skipped, logged as "protected")."""
+        stats.skipped += len(kept)
+        if count:
+            stats.kept.extend(kept)
+        for p in kept:
+            self._log(oid, "skipped", path=p, error=PROTECTED)
+
+    @staticmethod
+    def _ref_mismatch(command_id: str, spec: Any, e: Entry) -> str | None:
+        """Reason the entry's argument is not what its path says it is (None when it is)."""
+        if e.ref is None:
+            return "entry argument missing"
+        if spec.entry_kind == "path" and (
+            os.path.abspath(e.ref) != os.path.abspath(e.path) or not paths.is_within(e.ref, e.root)
+        ):
+            return "entry argument is not the entry path"
+        if command_id == "ollama.rm":
+            parts = os.path.relpath(e.path, e.root).split(os.sep)
+            if len(parts) != 5 or parts[0] != "manifests" or selectors.ollama_ref(*parts[1:]) != e.ref:
+                return "model reference does not match its manifest path"
+        elif command_id == "rustup.uninstall" and os.path.basename(e.path) != e.ref:
+            return "toolchain does not match its directory"
+        return None
+
+    def _run_entry_command(self, e: Entry, item: PlanItem, stats: _Stats) -> None:
+        """Run the row's per-entry command for *e*, re-validating everything first.
+
+        Never falls back to deleting anything: the entry is only an argument of the command.
+        """
+        r = item.result
+        oid = r.option.id
+        spec = commands.COMMANDS.get(r.option.command or "")
+        if spec is None or not spec.entry_re:
+            stats.error(N_("{path}: {reason}"), path=e.path, reason=N_("not a per-entry command"))
+            return
+        if e.report_only:
+            stats.error(N_("{path}: {reason}"), path=e.path, reason=N_("report-only"))
+            self._log(oid, "refused", path=e.path, error="report-only")
+            return
+        st, why = self._check(e)
+        if st is None:
+            assert why is not None
+            if why.template == ALREADY_GONE:
+                self._log(oid, "skipped", path=e.path, error=why.english)
+                return
+            stats.error(N_("{path}: {reason}"), path=e.path, reason=why)
+            self._log(oid, "refused", path=e.path, error=why.english)
+            return
+        bad = self._ref_mismatch(r.option.command or "", spec, e)
+        if bad:
+            stats.error(N_("{path}: {reason}"), path=e.path, reason=bad)
+            self._log(oid, "refused", path=e.path, error=bad)
+            return
+        try:
+            render_args(spec, e.ref)
+        except ValueError as exc:
+            stats.error(N_("{path}: {reason}"), path=e.path, reason=str(exc))
+            self._log(oid, "refused", path=e.path, error=str(exc))
+            return
+        cwd: str | None = None
+        if spec.cwd_from:
+            cwd = e.cwd
+            if not cwd or not os.path.isabs(cwd) or not os.path.isdir(cwd):
+                stats.error(N_("{path}: {reason}"), path=e.path, reason=N_("workspace is missing"))
+                self._log(oid, "refused", path=e.path, error="workspace missing")
+                return
+        argv = commands.resolve(r.option.command or "", e.ref)
+        if argv is None:
+            stats.error(N_("{path}: {reason}"), path=e.path, reason=_("needs {tool}").format(tool=spec.tools[0]))
+            self._log(oid, "refused", path=e.path, error=f"needs {spec.tools[0]}")
+            return
+        if self.dry_run:
+            stats.freed += e.size
+            stats.deleted += 1
+            self._log(oid, "dry-run", path=e.path, argv=argv, bytes_=e.size, cwd=cwd)
+            return
+        kw: dict[str, Any] = {"timeout": spec.timeout}
+        if cwd:
+            kw["cwd"] = cwd
+        cr = self.run_command(argv, **kw)
+        if cr.ok:
+            stats.freed += e.size
+            stats.deleted += 1
+        else:
+            stats.error(
+                N_("{tool} exited {code}: {tail}"),
+                tool=os.path.basename(argv[0]),
+                code=cr.returncode,
+                tail=(cr.stderr or cr.stdout).strip()[-300:],
+            )
+        self._log(
+            oid,
+            "ok" if cr.ok else "error",
+            path=e.path,
+            argv=argv,
+            bytes_=e.size if cr.ok else 0,
+            error=None if cr.ok else cr.stderr[-500:],
+        )
 
     def _truncate(self, e: Entry, st: os.stat_result, stats: _Stats, content: bytes) -> None:
         if not stat.S_ISREG(st.st_mode):
             raise SafetyError(N_("truncate target is not a regular file"))
         pfd = self._open_parent(e)
         try:
-            fd = os.open(os.path.basename(e.path), os.O_WRONLY | os.O_NOFOLLOW | os.O_NONBLOCK
-                         | getattr(os, "O_CLOEXEC", 0), dir_fd=pfd)
+            fd = os.open(
+                os.path.basename(e.path),
+                os.O_WRONLY | os.O_NOFOLLOW | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0),
+                dir_fd=pfd,
+            )
         finally:
             os.close(pfd)
         try:
@@ -366,7 +555,9 @@ class Deleter:
         stats = _Stats()
         self._report(r.label, force=True)
         cancelled = False
-        for argv in item.commands:
+        spec = commands.COMMANDS.get(r.option.command or "")
+        per_entry = bool(spec and spec.entry_re)
+        for argv in [] if per_entry else item.commands:
             if self.cancel.is_set():
                 cancelled = True
                 break
@@ -374,13 +565,24 @@ class Deleter:
             if self.dry_run:
                 self._log(r.option.id, "dry-run", argv=argv, bytes_=r.size)
                 continue
-            cr = self.run_command(argv, timeout=commands.COMMANDS[r.option.command].timeout
-                                  if r.option.command in commands.COMMANDS else 600)
+            cr = self.run_command(
+                argv,
+                timeout=commands.COMMANDS[r.option.command].timeout if r.option.command in commands.COMMANDS else 600,
+            )
             if not cr.ok and r.option.command != "gradle.stop":
-                stats.error(N_("{tool} exited {code}: {tail}"), tool=os.path.basename(argv[0]),
-                            code=cr.returncode, tail=(cr.stderr or cr.stdout).strip()[-300:])
-            self._log(r.option.id, "ok" if cr.ok else "error", argv=argv,
-                      bytes_=r.size if cr.ok else 0, error=None if cr.ok else cr.stderr[-500:])
+                stats.error(
+                    N_("{tool} exited {code}: {tail}"),
+                    tool=os.path.basename(argv[0]),
+                    code=cr.returncode,
+                    tail=(cr.stderr or cr.stdout).strip()[-300:],
+                )
+            self._log(
+                r.option.id,
+                "ok" if cr.ok else "error",
+                argv=argv,
+                bytes_=r.size if cr.ok else 0,
+                error=None if cr.ok else cr.stderr[-500:],
+            )
         if item.commands and not item.entries:
             # the tool reports nothing structured; estimate from the scanned size
             stats.freed += r.size if stats.errors == 0 else 0
@@ -397,10 +599,23 @@ class Deleter:
         cancelled = cancelled or stats.cancelled
         if cancelled:
             self.report.cancelled = True
-        status = "cancelled" if cancelled else "dry-run" if self.dry_run else (
-            "ok" if stats.errors == 0 else "partial" if stats.deleted else "failed")
-        return ItemResult(key=r.key, label=f"{r.cleaner.label} › {r.label}", status=status, freed=stats.freed,
-                          deleted=stats.deleted, errors=stats.errors, messages=stats.messages)
+        status = (
+            "cancelled"
+            if cancelled
+            else "dry-run"
+            if self.dry_run
+            else ("ok" if stats.errors == 0 else "partial" if stats.deleted else "failed")
+        )
+        return ItemResult(
+            key=r.key,
+            label=f"{r.cleaner.label} › {r.label}",
+            status=status,
+            freed=stats.freed,
+            deleted=stats.deleted,
+            errors=stats.errors,
+            messages=stats.messages,
+            skipped=stats.skipped,
+        )
 
     def _run_root_items(self, items: list[PlanItem]) -> list[ItemResult]:
         actions = [a for it in items for a in it.root_actions]
@@ -408,23 +623,41 @@ class Deleter:
         if self.dry_run:
             for it in items:
                 for a in it.root_actions:
-                    self._log(it.result.option.id, "dry-run", argv=["pkexec", privileged.HELPER_PATH,
-                              "--plan-stdin"], action=a, bytes_=it.size)
-            return [ItemResult(key=it.result.key, label=f"{it.result.cleaner.label} › {it.result.label}", status="dry-run",
-                               freed=it.size) for it in items]
+                    self._log(
+                        it.result.option.id,
+                        "dry-run",
+                        argv=["pkexec", privileged.HELPER_PATH, "--plan-stdin"],
+                        action=a,
+                        bytes_=it.size,
+                    )
+            return [
+                ItemResult(
+                    key=it.result.key,
+                    label=f"{it.result.cleaner.label} › {it.result.label}",
+                    status="dry-run",
+                    freed=it.size,
+                )
+                for it in items
+            ]
         try:
             lines = self.root_runner(actions)
         except privileged.HelperError as exc:
             for it in items:
                 self._log(it.result.option.id, "error", error=exc.english)
-            return [ItemResult(key=it.result.key, label=it.result.label, status="failed",
-                               errors=1, messages=[str(exc)]) for it in items]
+            return [
+                ItemResult(key=it.result.key, label=it.result.label, status="failed", errors=1, messages=[str(exc)])
+                for it in items
+            ]
         by_id = {}
         for line in lines:
             by_id.setdefault(line.get("id"), []).append(line)
-            self._log(f"root:{line.get('id')}", "ok" if line.get("ok") else "error",
-                      bytes_=int(line.get("freed_bytes") or 0), error=line.get("stderr_tail"),
-                      helper=line)
+            self._log(
+                f"root:{line.get('id')}",
+                "ok" if line.get("ok") else "error",
+                bytes_=int(line.get("freed_bytes") or 0),
+                error=line.get("stderr_tail"),
+                helper=line,
+            )
         out = []
         for it in items:
             res = ItemResult(key=it.result.key, label=f"{it.result.cleaner.label} › {it.result.label}")
@@ -437,8 +670,11 @@ class Deleter:
                     res.freed += int(line.get("freed_bytes") or 0)
                     if not line.get("ok"):
                         res.errors += 1
-                        res.messages.append(_("{id}: {detail}").format(
-                            id=a["id"], detail=line.get("error") or line.get("stderr_tail") or _("failed")))
+                        res.messages.append(
+                            _("{id}: {detail}").format(
+                                id=a["id"], detail=line.get("error") or line.get("stderr_tail") or _("failed")
+                            )
+                        )
             res.status = "ok" if res.errors == 0 else "failed"
             self._done += it.size
             out.append(res)
