@@ -49,6 +49,12 @@ jobs:
       - uses: snapcore/action-build@v1
         id: build
 
+      - uses: actions/upload-artifact@v4
+        with:
+          name: headroom-snap
+          path: ${{ steps.build.outputs.snap }}
+          if-no-files-found: error
+
       - name: Install the snap (local file, classic) and the host tools the smoke tests need
         env:
           SNAP_FILE: ${{ steps.build.outputs.snap }}
@@ -94,11 +100,6 @@ jobs:
           test "$rc" -eq 124
           ! grep -q "Traceback" err.txt
 
-      - uses: actions/upload-artifact@v4
-        with:
-          name: headroom-snap
-          path: ${{ steps.build.outputs.snap }}
-          if-no-files-found: error
 
   publish:
     needs: build
