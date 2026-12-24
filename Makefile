@@ -21,7 +21,7 @@ test:
 	$(VENV)/bin/python -m pytest tests --ignore=tests/ui -q
 
 test-ui:
-	xvfb-run -a -s "-screen 0 1280x900x24" env GDK_BACKEND=x11 $(VENV)/bin/python -m pytest tests/ui -q
+	xvfb-run -a -s "-screen 0 1280x900x24" env GDK_BACKEND=x11 HEADROOM_UI_HEADLESS=1 $(VENV)/bin/python -m pytest tests/ui -q
 
 # Design gate (ADR 0001): ruff, pyright, import-linter layer contracts, layout, dead code.
 design:

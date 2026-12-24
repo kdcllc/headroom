@@ -330,7 +330,7 @@ Threading: workers never touch GTK. Results go to the main loop with `GLib.idle_
 ```sh
 make venv        # uv venv on /usr/bin/python3 with --system-site-packages (sees apt's gi) + pytest, ruff, pyright, import-linter, vulture
 make test        # 718 unit tests (no GTK needed)
-make test-ui     # 82 GUI tests under xvfb (GDK_BACKEND=x11)
+make test-ui     # 83 GUI tests, headless only (xvfb, HEADROOM_UI_HEADLESS=1; a fake HOME, nothing real is touched)
 make lint        # ruff + desktop-file-validate + appstreamcli
 make design      # design gate: pyright, import-linter layer contracts, layout, dead code
 make docs        # regenerate docs/CLEANERS.md
@@ -388,7 +388,7 @@ Headroom has to read and delete other apps' data across `$HOME`, call host tools
 ## What was verified (and what wasn't)
 
 **Verified by running, on this Ubuntu 22.04.5 machine:**
-- 718 unit tests and 82 GUI tests (Xvfb, X11) pass. ruff is clean, `desktop-file-validate` reports only a hint about the spec's `Categories` line, and `appstreamcli validate` passes.
+- 718 unit tests and 83 GUI tests (Xvfb, X11) pass. ruff is clean, `desktop-file-validate` reports only a hint about the spec's `Categories` line, and `appstreamcli validate` passes.
 - A read-only scan of a real developer home took about 30 s and found, for example, 22 GB of uv cache, 20 GB of pip cache, 16 GB of Docker build cache, a 26 GB old VS Code Insiders snap revision, and a 22.7 GB Cursor `globalStorage` (report-only).
 - A full UI flow in a throwaway `$HOME`:
   - Dry run changed nothing.
