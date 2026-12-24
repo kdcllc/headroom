@@ -247,3 +247,12 @@ def test_stable_promotion_is_manual_protected_and_uses_only_the_stable_login():
     assert re.search(r"^    environment: snap-stable$", text, re.M)
     assert set(re.findall(r"secrets\.(SNAPCRAFT_\w+)", text)) == {"SNAPCRAFT_STORE_CREDENTIALS_STABLE"}
     assert "grep -Eqx '[0-9]+'" in text  # the revision input is digits only
+
+
+def test_share_dir_resolves_the_current_symlink_like_snap_root(tmp_path):
+    rev = tmp_path / "snap" / "x1"
+    pkg = rev / "usr" / "lib" / "python3" / "dist-packages" / "headroom" / "infrastructure"
+    pkg.mkdir(parents=True)
+    (tmp_path / "snap" / "current").symlink_to("x1")
+    via_current = str(tmp_path / "snap" / "current" / "usr/lib/python3/dist-packages/headroom/infrastructure/packaging.py")
+    assert packaging.share_dir(via_current) == str(rev / "usr" / "share")

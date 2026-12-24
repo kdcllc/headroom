@@ -30,7 +30,8 @@ def share_dir(module_file: str = __file__) -> str:
     The package lives in ``<prefix>/lib/python3/dist-packages/headroom``: ``/usr`` for the
     .deb, ``/snap/headroom/<rev>/usr`` for the snap.
     """
-    pkg = os.path.dirname(os.path.dirname(os.path.abspath(module_file)))  # .../headroom
+    # realpath, like snap_root(): /snap/<name>/current resolves to the running revision
+    pkg = os.path.dirname(os.path.dirname(os.path.realpath(module_file)))  # .../headroom
     return os.path.normpath(os.path.join(pkg, "..", "..", "..", "..", "share"))
 
 
