@@ -203,3 +203,28 @@ def test_override_prime_builds_an_svg_capable_loader_cache():
     assert "grep -q 'svg'" in script and "|| true" not in script
     for pkg in ("libglib2.0-bin", "libgdk-pixbuf-2.0-0", "librsvg2-common", "shared-mime-info"):
         assert re.search(rf"^      - {re.escape(pkg)}\s", SNAPCRAFT, re.M), pkg
+
+
+# ------------------------------------------------------------- store credentials split
+WORKFLOWS = ROOT / ".github" / "workflows"
+
+
+def test_edge_publishing_uses_only_the_edge_login():
+    for name in ("snap.yml", "release.yml"):
+        text = (WORKFLOWS / name).read_text()
+        assert "SNAPCRAFT_STORE_CREDENTIALS_STABLE" not in text, name
+        assert re.findall(r"secrets\.(SNAPCRAFT_\w+)", text) and set(re.findall(r"secrets\.(SNAPCRAFT_\w+)", text)) == {
+            "SNAPCRAFT_STORE_CREDENTIALS_EDGE"
+        }, name
+    snap = (WORKFLOWS / "snap.yml").read_text()
+    assert re.search(r"^          release: edge$", snap, re.M)
+    assert "stable" not in re.sub(r"#.*", "", snap)
+
+
+def test_stable_promotion_is_manual_protected_and_uses_only_the_stable_login():
+    text = (WORKFLOWS / "snap-promote.yml").read_text()
+    on = re.search(r"^on:\n((?:  .*\n)+)", text, re.M).group(1)
+    assert re.findall(r"^  (\w+):", on, re.M) == ["workflow_dispatch"]
+    assert re.search(r"^    environment: snap-stable$", text, re.M)
+    assert set(re.findall(r"secrets\.(SNAPCRAFT_\w+)", text)) == {"SNAPCRAFT_STORE_CREDENTIALS_STABLE"}
+    assert "grep -Eqx '[0-9]+'" in text  # the revision input is digits only

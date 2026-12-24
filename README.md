@@ -343,7 +343,7 @@ Threading: workers never touch GTK. Results go to the main loop with `GLib.idle_
 
 ```sh
 make venv        # uv venv on /usr/bin/python3 with --system-site-packages (sees apt's gi) + pytest, ruff, pyright, import-linter, vulture
-make test        # 746 unit tests (no GTK needed)
+make test        # 748 unit tests (no GTK needed)
 make test-ui     # 86 GUI tests, headless only (xvfb, HEADROOM_UI_HEADLESS=1; a fake HOME, nothing real is touched)
 make lint        # ruff + desktop-file-validate + appstreamcli
 make design      # design gate: pyright, import-linter layer contracts, layout, dead code
@@ -369,7 +369,7 @@ CI (`.github/workflows/ci.yml`) runs on `ubuntu-22.04`. It installs the apt depe
 
    The release notes show the PR title plus GitHub's generated changelog.
 
-4. The **snap** job (`.github/workflows/snap.yml`) builds the classic snap with the same version, installs it on the runner, smoke-tests it headless, attaches `headroom_<version>_amd64.snap` to the release and, when the `SNAPCRAFT_STORE_CREDENTIALS` secret is set, publishes it to the Snap Store's `edge` channel. Promoting to `stable` is a manual step in the store (see [docs/SNAP.md](docs/SNAP.md)). The same workflow builds and smoke-tests the snap on every pull request.
+4. The **snap** job (`.github/workflows/snap.yml`) builds the classic snap with the same version, installs it on the runner, smoke-tests it headless, attaches `headroom_<version>_amd64.snap` to the release and, when the edge-only `SNAPCRAFT_STORE_CREDENTIALS_EDGE` secret is set, publishes it to the Snap Store's `edge` channel. Promotion to `stable` is manual: **Actions → Snap promote to stable** (`.github/workflows/snap-promote.yml`) uses a separate stable-only `SNAPCRAFT_STORE_CREDENTIALS_STABLE` login in the protected `snap-stable` environment (see [docs/SNAP.md](docs/SNAP.md)). The same workflow builds and smoke-tests the snap on every pull request.
 
 For a feature release, bump `__version__` in `headroom/__init__.py` in the PR (e.g. to `0.3.0`); the next merge publishes `0.3.0+rN`.
 
@@ -404,7 +404,7 @@ Headroom has to read and delete other apps' data across `$HOME`, call host tools
 ## What was verified (and what wasn't)
 
 **Verified by running, on this Ubuntu 22.04.5 machine:**
-- 746 unit tests and 86 GUI tests (Xvfb, X11) pass. ruff is clean, `desktop-file-validate` reports only a hint about the spec's `Categories` line, and `appstreamcli validate` passes.
+- 748 unit tests and 86 GUI tests (Xvfb, X11) pass. ruff is clean, `desktop-file-validate` reports only a hint about the spec's `Categories` line, and `appstreamcli validate` passes.
 - A read-only scan of a real developer home took about 30 s and found, for example, 22 GB of uv cache, 20 GB of pip cache, 16 GB of Docker build cache, a 26 GB old VS Code Insiders snap revision, and a 22.7 GB Cursor `globalStorage` (report-only).
 - A full UI flow in a throwaway `$HOME`:
   - Dry run changed nothing.

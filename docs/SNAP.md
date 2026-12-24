@@ -26,20 +26,44 @@ A classic snap can't be published until the store approves classic confinement f
 
 Approval is a manual review and may take a few days or be declined.
 
-## 3. Let CI publish
+## 3. Create the two store logins
 
-1. Create a store login limited to this snap and to uploads:
+Two logins keep a leaked CI credential away from `stable`. Each is limited to this snap and to one channel:
+
+| Secret | Channel | Used by | Where it lives |
+|---|---|---|---|
+| `SNAPCRAFT_STORE_CREDENTIALS_EDGE` | `edge` | every merge: `release.yml` → `snap.yml` uploads and releases to edge | repository secret |
+| `SNAPCRAFT_STORE_CREDENTIALS_STABLE` | `stable` | only the manual **Snap promote to stable** workflow (`snap-promote.yml`) | secret of the `snap-stable` environment |
+
+1. Export the edge login (daily builds):
 
    ```sh
-   snapcraft export-login --snaps=headroom --acls=package_access,package_push,package_update,package_release --expires=2027-12-31 creds.txt
+   snapcraft export-login --snaps=headroom --channels=edge \
+     --acls=package_access,package_push,package_update,package_release --expires=2027-12-31 edge.txt
    ```
 
-2. In GitHub, add a repository secret under **Settings → Secrets and variables → Actions**, named `SNAPCRAFT_STORE_CREDENTIALS`, with the contents of `creds.txt`. Then delete `creds.txt`.
-3. The next merged pull request publishes the snap to `edge`. Before this secret exists, the release still builds the `.snap` and attaches it, and logs a notice that it skipped the store upload.
+   In GitHub, open **Settings → Secrets and variables → Actions** and add a repository secret named `SNAPCRAFT_STORE_CREDENTIALS_EDGE` with the contents of `edge.txt`.
+
+2. Export the stable login (promotion only; no upload rights):
+
+   ```sh
+   snapcraft export-login --snaps=headroom --channels=stable \
+     --acls=package_access,package_release --expires=2027-12-31 stable.txt
+   ```
+
+   In **Settings → Environments**, create an environment named `snap-stable`. Add yourself under **Required reviewers**, so every promotion waits for your approval, and limit **Deployment branches** to `master`. Add an environment secret named `SNAPCRAFT_STORE_CREDENTIALS_STABLE` with the contents of `stable.txt`.
+
+3. Delete `edge.txt` and `stable.txt`. Renew both logins before they expire.
+
+Until the edge secret exists, releases still build the `.snap` and attach it to the GitHub release, and log a notice that they skipped the store upload.
 
 ## 4. Promote to stable
 
-Test the `edge` revision on a real machine (`sudo snap install headroom --classic --edge`). Then promote it on the snap's **Releases** page at <https://snapcraft.io/headroom/releases>, or with `snapcraft release headroom <revision> stable`. Promotion is manual on purpose: CI never publishes to `stable`.
+1. Test the edge build on a real machine: `sudo snap install headroom --classic --edge`.
+2. Run **Actions → Snap promote to stable → Run workflow**. Leave *revision* empty to promote whatever is on edge, or enter a revision number from `snapcraft status headroom`.
+3. Approve the `snap-stable` deployment when GitHub asks.
+
+CI never publishes to `stable` on its own. You can also promote from the snap's **Releases** page at <https://snapcraft.io/headroom/releases>.
 
 ## Store listing
 

@@ -113,7 +113,7 @@ jobs:
 
   snap:
     # builds the same version as the .deb, attaches it to the release and publishes it to the
-    # Snap Store edge channel when the SNAPCRAFT_STORE_CREDENTIALS secret is set
+    # Snap Store edge channel when the SNAPCRAFT_STORE_CREDENTIALS_EDGE secret is set
     needs: release
     uses: ./.github/workflows/snap.yml
     permissions:
@@ -123,4 +123,4 @@ jobs:
       version: ${{ needs.release.outputs.version }}
       tag: ${{ needs.release.outputs.tag }}
     secrets:
-      SNAPCRAFT_STORE_CREDENTIALS: ${{ secrets.SNAPCRAFT_STORE_CREDENTIALS }}
+      SNAPCRAFT_STORE_CREDENTIALS_EDGE: ${{ secrets.SNAPCRAFT_STORE_CREDENTIALS_EDGE }}
