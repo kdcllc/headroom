@@ -18,7 +18,7 @@ def display_path(path: str) -> str:
     if path == home:
         return "~"
     if home and path.startswith(home + "/"):
-        return "~" + path[len(home):]
+        return "~" + path[len(home) :]
     return path
 
 
@@ -35,29 +35,49 @@ class PreferencesWindow(Adw.PreferencesWindow):
 
         g = Adw.PreferencesGroup(title=_("Behaviour"))
         page.add(g)
-        g.add(self._switch(_("Show advanced items"),
-                           _("Items with possible data loss; never pre-selected"), "show_advanced"))
-        g.add(self._switch(_("Start in dry-run mode"),
-                           _("The whole flow runs but nothing is deleted"), "dry_run_default"))
+        g.add(
+            self._switch(
+                _("Show advanced items"), _("Items with possible data loss; never pre-selected"), "show_advanced"
+            )
+        )
+        g.add(
+            self._switch(_("Start in dry-run mode"), _("The whole flow runs but nothing is deleted"), "dry_run_default")
+        )
         row = Adw.ActionRow(title=esc(_("Move user files to Trash")))
         row.set_subtitle(esc(_("For Downloads, large files and project junk. Off = delete permanently.")))
         sw = Gtk.Switch(valign=Gtk.Align.CENTER, active=config["user_file_method"] == "trash")
-        sw.connect("notify::active", lambda s, _p: self._set("user_file_method",
-                                                              "trash" if s.get_active() else "delete"))
+        sw.connect(
+            "notify::active", lambda s, _p: self._set("user_file_method", "trash" if s.get_active() else "delete")
+        )
         row.add_suffix(sw)
         row.set_activatable_widget(sw)
         g.add(row)
 
+        g = Adw.PreferencesGroup(title=_("Updates"))
+        page.add(g)
+        g.add(
+            self._switch(
+                _("Automatic update checks"), _("Check GitHub for a new release once a day"), "auto_update_check"
+            )
+        )
+
         g = Adw.PreferencesGroup(title=_("Thresholds"))
         page.add(g)
         g.add(self._spin(_("Large file threshold (MB)"), "large_file_threshold_mb", 10))
-        g.add(self._spin(_("Stale workspace age (days)"),
-                         "workspace_stale_days", 5, _("workspaceStorage entries unused this long are offered")))
+        g.add(
+            self._spin(
+                _("Stale workspace age (days)"),
+                "workspace_stale_days",
+                5,
+                _("workspaceStorage entries unused this long are offered"),
+            )
+        )
         g.add(self._spin(_("Local history age (days)"), "history_days", 5))
         g.add(self._spin(_("Project junk untouched for (days)"), "project_junk_days", 5))
 
-        g = Adw.PreferencesGroup(title=_("System"),
-                                 description=_("Applied by the system helper; asks for your password."))
+        g = Adw.PreferencesGroup(
+            title=_("System"), description=_("Applied by the system helper; asks for your password.")
+        )
         page.add(g)
         g.add(self._spin(_("Journal size limit (MB)"), "journal_size_mb", 50))
         g.add(self._spin(_("Journal age limit (days)"), "journal_days", 1))
@@ -67,13 +87,18 @@ class PreferencesWindow(Adw.PreferencesWindow):
 
         page2 = Adw.PreferencesPage(title=_("Paths"), icon_name="folder-symbolic")
         self.add(page2)
-        self.excluded_group = self._path_group(page2, _("Excluded paths"),
-                                               _("Never cleaned, never listed by finders."), "excluded_paths")
-        self.roots_group = self._path_group(page2, _("Project roots"),
-                                            _("Searched by the project-junk finder."), "project_roots")
-        self.large_group = self._path_group(page2, _("Large file folders"),
-                                            _("Searched by the large-files finder (home when empty)."),
-                                            "large_file_roots")
+        self.excluded_group = self._path_group(
+            page2, _("Excluded paths"), _("Never cleaned, never listed by finders."), "excluded_paths"
+        )
+        self.roots_group = self._path_group(
+            page2, _("Project roots"), _("Searched by the project-junk finder."), "project_roots"
+        )
+        self.large_group = self._path_group(
+            page2,
+            _("Large file folders"),
+            _("Searched by the large-files finder (home when empty)."),
+            "large_file_roots",
+        )
         self.connect("close-request", lambda *_a: (self.on_changed(), False)[1])
 
     # -- helpers -------------------------------------------------------------------
@@ -123,8 +148,7 @@ class PreferencesWindow(Adw.PreferencesWindow):
         group._rows = []
         for path in self.config[key]:
             row = Adw.ActionRow(title=esc(display_path(path)))
-            rm = icon_button("user-trash-symbolic", _("Remove {path}").format(path=path),
-                             valign=Gtk.Align.CENTER)
+            rm = icon_button("user-trash-symbolic", _("Remove {path}").format(path=path), valign=Gtk.Align.CENTER)
             rm.add_css_class("flat")
             rm.connect("clicked", lambda _b, p=path: self._remove_path(key, p, group))
             row.add_suffix(rm)
@@ -136,9 +160,12 @@ class PreferencesWindow(Adw.PreferencesWindow):
         self._fill_paths(group, key)
 
     def _choose_folder(self, key, group) -> None:
-        native = Gtk.FileChooserNative(title=_("Choose a folder"), transient_for=self,
-                                       action=Gtk.FileChooserAction.SELECT_FOLDER,
-                                       accept_label=_("Add"))
+        native = Gtk.FileChooserNative(
+            title=_("Choose a folder"),
+            transient_for=self,
+            action=Gtk.FileChooserAction.SELECT_FOLDER,
+            accept_label=_("Add"),
+        )
 
         def on_response(n, response):
             if response == Gtk.ResponseType.ACCEPT and n.get_file():
@@ -147,6 +174,7 @@ class PreferencesWindow(Adw.PreferencesWindow):
                     self._set(key, [*self.config[key], path])
                     self._fill_paths(group, key)
             self._native = None
+
         native.connect("response", on_response)
         self._native = native
         native.show()

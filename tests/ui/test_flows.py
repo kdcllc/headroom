@@ -27,8 +27,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 
 
 def _dialogs():
-    return [w for w in Gtk.Window.list_toplevels()
-            if isinstance(w, Gtk.MessageDialog) and w.get_visible()]
+    return [w for w in Gtk.Window.list_toplevels() if isinstance(w, Gtk.MessageDialog) and w.get_visible()]
 
 
 def _dialog_with(label):
@@ -56,11 +55,17 @@ def _fresh_state(win, monkeypatch):
 def _busy_row():
     from headroom.domain.models import CleanerDef, Option, ScanResult
     from headroom.infrastructure import procs
-    opt = Option(id="flow.child", label="Flow", description="", rating="safe", split=True,
-                 row_running=True)
+
+    opt = Option(id="flow.child", label="Flow", description="", rating="safe", split=True, row_running=True)
     cleaner = CleanerDef(id="flow", label="Flow", category="test-only", options=[opt])
-    row = ScanResult(key="flow.child:busyapp", option=opt, cleaner=cleaner, label="busyapp",
-                     commands=[["true"]], running=procs.spec_for_child("busyapp"))
+    row = ScanResult(
+        key="flow.child:busyapp",
+        option=opt,
+        cleaner=cleaner,
+        label="busyapp",
+        commands=[["true"]],
+        running=procs.spec_for_child("busyapp"),
+    )
     proc = procs.ProcInfo(1234, "busyapp", "/usr/bin/busyapp", ["busyapp"], "", os.getuid())
     return row, proc
 
@@ -70,6 +75,7 @@ def _busy_row():
 def test_guard_dialog_skip_and_cancel_never_kill(app, monkeypatch, response, expected):
     from headroom.infrastructure import backend
     from headroom.interfaces.gtk.window import MainWindow
+
     row, proc = _busy_row()
     monkeypatch.setattr(backend.procs, "iter_procs", lambda *a, **k: iter([proc]))
     kills = []
@@ -80,7 +86,7 @@ def test_guard_dialog_skip_and_cancel_never_kill(app, monkeypatch, response, exp
     pump(0.2)
     dlg = _dialog_with("Retry")
     assert dlg is not None and "busyapp" in dlg.get_property("text")
-    assert got == []                                   # nothing proceeds before an answer
+    assert got == []  # nothing proceeds before an answer
     next(b for b in _buttons(dlg) if isinstance(b, Gtk.Button) and b.get_label() == response).emit("clicked")
     pump(0.2)
     assert got == ([{row.key}] if expected == "skip" else [])
@@ -90,15 +96,17 @@ def test_guard_dialog_skip_and_cancel_never_kill(app, monkeypatch, response, exp
 def test_guard_dialog_retry_rechecks_and_proceeds_once_app_closed(app, monkeypatch):
     from headroom.infrastructure import backend
     from headroom.interfaces.gtk.window import MainWindow
+
     row, proc = _busy_row()
     running = [proc]
     monkeypatch.setattr(backend.procs, "iter_procs", lambda *a, **k: iter(list(running)))
     got = []
     MainWindow._guard(app.window, [row], got.append)
     pump(0.2)
-    running.clear()                                    # the user closes the app, then clicks Retry
-    next(b for b in _buttons(_dialog_with("Retry")) if isinstance(b, Gtk.Button)
-         and b.get_label() == "Retry").emit("clicked")
+    running.clear()  # the user closes the app, then clicks Retry
+    next(b for b in _buttons(_dialog_with("Retry")) if isinstance(b, Gtk.Button) and b.get_label() == "Retry").emit(
+        "clicked"
+    )
     pump(0.3)
     assert got == [set()] and not _dialogs()
 
@@ -106,6 +114,7 @@ def test_guard_dialog_retry_rechecks_and_proceeds_once_app_closed(app, monkeypat
 # ------------------------------------------------ G-08: trash failed -> ask -> permanent delete
 def _trash_plan(home, name):
     from headroom.domain.models import CleanerDef, CleanPlan, Entry, Option, PlanItem, ScanResult
+
     root = os.path.join(home, ".cache", "flowtrash")
     path = os.path.join(root, name)
     os.makedirs(root, exist_ok=True)
@@ -120,11 +129,13 @@ def _trash_plan(home, name):
 
 def _fail_trash(monkeypatch):
     from headroom.infrastructure import trash
+
     calls = []
 
     def boom(path, use_gio=True):
         calls.append(path)
         raise trash.TrashError("{msg}", msg="no trash on this drive")
+
     monkeypatch.setattr(trash, "trash", boom)
     return calls
 
@@ -135,11 +146,14 @@ def test_trash_failure_asks_then_permanent_delete_on_accept(app, monkeypatch):
     plan, path = _trash_plan(app.home, "a.bin")
     win.clean_plan(plan)
     assert iterate_until(lambda: _dialog_with("Delete Permanently") is not None, 20)
-    assert calls == [path] and os.path.exists(path)    # trash failed, nothing was deleted behind the user's back
-    next(b for b in _buttons(_dialog_with("Delete Permanently")) if isinstance(b, Gtk.Button)
-         and b.get_label() == "Delete Permanently").emit("clicked")
+    assert calls == [path] and os.path.exists(path)  # trash failed, nothing was deleted behind the user's back
+    next(
+        b
+        for b in _buttons(_dialog_with("Delete Permanently"))
+        if isinstance(b, Gtk.Button) and b.get_label() == "Delete Permanently"
+    ).emit("clicked")
     assert iterate_until(lambda: not os.path.exists(path) and not win.cleaning, 20)
-    assert calls == [path]                             # the second run deleted, it did not re-trash
+    assert calls == [path]  # the second run deleted, it did not re-trash
 
 
 def test_trash_failure_keeps_file_when_user_cancels(app, monkeypatch):
@@ -148,8 +162,11 @@ def test_trash_failure_keeps_file_when_user_cancels(app, monkeypatch):
     plan, path = _trash_plan(app.home, "b.bin")
     win.clean_plan(plan)
     assert iterate_until(lambda: _dialog_with("Delete Permanently") is not None, 20)
-    next(b for b in _buttons(_dialog_with("Delete Permanently")) if isinstance(b, Gtk.Button)
-         and b.get_label() == "Cancel").emit("clicked")
+    next(
+        b
+        for b in _buttons(_dialog_with("Delete Permanently"))
+        if isinstance(b, Gtk.Button) and b.get_label() == "Cancel"
+    ).emit("clicked")
     pump(0.5)
     assert os.path.exists(path) and not win.cleaning and not _dialogs()
 
@@ -157,6 +174,7 @@ def test_trash_failure_keeps_file_when_user_cancels(app, monkeypatch):
 # ------------------------------------------------------------ G-08: scan / clean mutual exclusion
 def test_scan_refused_while_cleaning_and_clean_refused_while_scanning(app, monkeypatch):
     from headroom.domain.models import CleanPlan
+
     win = app.window
     submitted, toasts = [], []
     monkeypatch.setattr(win, "submit", lambda fn, budgeted=True: submitted.append(fn))
@@ -165,7 +183,7 @@ def test_scan_refused_while_cleaning_and_clean_refused_while_scanning(app, monke
     win.start_scan()
     assert win.scanning is False and submitted == []
     win.update_totals()
-    assert not win.scan_btn.get_sensitive()            # the Scan button is disabled while cleaning
+    assert not win.scan_btn.get_sensitive()  # the Scan button is disabled while cleaning
     monkeypatch.setattr(win.session, "cleaning", False)
     monkeypatch.setattr(win.session, "scanning", True)
     win.clean_plan(CleanPlan([], dry_run=True))
@@ -176,22 +194,25 @@ def test_scan_refused_while_cleaning_and_clean_refused_while_scanning(app, monke
 # ------------------------------------------------ G-08: pre-selection excludes running apps
 def test_preselection_excludes_safe_items_of_a_running_app(app, monkeypatch):
     from headroom.domain.models import CleanerDef, Option, ScanResult
+
     win = app.window
     _fresh_state(win, monkeypatch)
     opt = Option(id="flow.cache", label="C", description="", rating="safe")
     cleaner = CleanerDef(id="flow", label="Flow", category="test-only", options=[opt])
-    row = ScanResult(key="flow.cache", option=opt, cleaner=cleaner, label="C", size=10, size_known=True,
-                      commands=[["true"]])
-    win._on_cleaner(cleaner, [row], True)              # the cleaner's app is running
+    row = ScanResult(
+        key="flow.cache", option=opt, cleaner=cleaner, label="C", size=10, size_known=True, commands=[["true"]]
+    )
+    win._on_cleaner(cleaner, [row], True)  # the cleaner's app is running
     assert win.selected == set()
     win.select_all_safe()
     assert win.selected == set()
-    win.running["flow"] = False                        # same row, app closed
+    win.running["flow"] = False  # same row, app closed
     win.select_all_safe()
     assert win.selected == {"flow.cache"}
-    fresh = ScanResult(key="flow.other", option=opt, cleaner=cleaner, label="O", size=10, size_known=True,
-                       commands=[["true"]])
-    win._on_cleaner(cleaner, [row, fresh], False)      # first seen while not running: pre-selected
+    fresh = ScanResult(
+        key="flow.other", option=opt, cleaner=cleaner, label="O", size=10, size_known=True, commands=[["true"]]
+    )
+    win._on_cleaner(cleaner, [row, fresh], False)  # first seen while not running: pre-selected
     assert "flow.other" in win.selected
     win.update_totals()
 
@@ -200,6 +221,7 @@ def test_preselection_excludes_safe_items_of_a_running_app(app, monkeypatch):
 def test_fixed_app_id_and_default_flags():
     from headroom import APP_ID
     from headroom.interfaces.app import HeadroomApplication
+
     a = HeadroomApplication(None)
     assert APP_ID == "io.github.kdcllc.Headroom"
     assert a.get_application_id() == APP_ID
@@ -207,7 +229,7 @@ def test_fixed_app_id_and_default_flags():
     assert not a.get_flags() & Gio.ApplicationFlags.NON_UNIQUE
 
 
-SECOND_LAUNCH_SCRIPT = r'''
+SECOND_LAUNCH_SCRIPT = r"""
 import json, os, subprocess, sys, time
 role, marker, root = sys.argv[1], sys.argv[2], sys.argv[3]
 sys.path.insert(0, root)
@@ -246,7 +268,7 @@ class App(HeadroomApplication):
 
 app = App(None)
 sys.exit(app.run([sys.argv[0]]))
-'''
+"""
 
 
 def test_second_launch_is_handled_by_the_running_instance(tmp_path):
@@ -255,14 +277,39 @@ def test_second_launch_is_handled_by_the_running_instance(tmp_path):
     marker = tmp_path / "activations"
     script = tmp_path / "second_launch.py"
     script.write_text(SECOND_LAUNCH_SCRIPT)
-    env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "LANG": "C", "LC_ALL": "C",
-           "HOME": str(fake), "XDG_RUNTIME_DIR": str(tmp_path), "GSETTINGS_BACKEND": "memory",
-           "NO_AT_BRIDGE": "1", "GDK_BACKEND": os.environ.get("GDK_BACKEND", "x11"),
-           "DISPLAY": os.environ.get("DISPLAY", ""), "PYTHONDONTWRITEBYTECODE": "1"}
+    env = {
+        "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+        "LANG": "C",
+        "LC_ALL": "C",
+        "HOME": str(fake),
+        "XDG_RUNTIME_DIR": str(tmp_path),
+        "GSETTINGS_BACKEND": "memory",
+        "NO_AT_BRIDGE": "1",
+        "GDK_BACKEND": os.environ.get("GDK_BACKEND", "x11"),
+        "DISPLAY": os.environ.get("DISPLAY", ""),
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "HEADROOM_UPDATE_CHECK": "0",
+    }
     conf = os.path.join(ROOT, "tests", "ui", "dbus-session.conf")
-    cp = subprocess.run(["dbus-run-session", f"--config-file={conf}", "--", sys.executable, "-B",
-                         str(script), "main", str(marker), ROOT],
-                        env=env, capture_output=True, text=True, timeout=120, shell=False, check=False)
+    cp = subprocess.run(
+        [
+            "dbus-run-session",
+            f"--config-file={conf}",
+            "--",
+            sys.executable,
+            "-B",
+            str(script),
+            "main",
+            str(marker),
+            ROOT,
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        shell=False,
+        check=False,
+    )
     assert cp.returncode == 0, cp.stderr
     out = json.loads(cp.stdout.strip().splitlines()[-1])
     assert out["second_rc"] == 0 and out["primary_rc"] == 0
@@ -274,17 +321,19 @@ def test_second_launch_is_handled_by_the_running_instance(tmp_path):
 def _wording_plan(home, *, user_delete=0, user_trash=0, cache_delete=0, rating="caution"):
     """A non-dry-run plan with the given numbers of entries per kind (fake HOME, nothing is touched)."""
     from headroom.domain.models import CleanerDef, CleanPlan, Entry, Option, PlanItem, ScanResult
+
     items = []
-    for cat, key, action, n in (("Finder", "w.user", "delete", user_delete),
-                                ("Finder", "w.trash", "trash", user_trash),
-                                ("test-only", "w.cache", "delete", cache_delete)):
+    for cat, key, action, n in (
+        ("Finder", "w.user", "delete", user_delete),
+        ("Finder", "w.trash", "trash", user_trash),
+        ("test-only", "w.cache", "delete", cache_delete),
+    ):
         if not n:
             continue
         opt = Option(id=key, label=key, description="", rating=rating)
         c = CleanerDef(id=key, label=key, category=cat, options=[opt])
         root = os.path.join(home, "w-" + key)
-        entries = [Entry(path=f"{root}/f{i}", root=root, kind="file", size=1000, action=action)
-                   for i in range(n)]
+        entries = [Entry(path=f"{root}/f{i}", root=root, kind="file", size=1000, action=action) for i in range(n)]
         res = ScanResult(key=key, option=opt, cleaner=c, label=key, size=1000 * n)
         items.append(PlanItem(res, entries, [], []))
     return CleanPlan(items, dry_run=False)
@@ -293,6 +342,7 @@ def _wording_plan(home, *, user_delete=0, user_trash=0, cache_delete=0, rating="
 def _confirm_texts(win, plan):
     """(body, checkbox labels, Delete button) of confirm_clean for *plan*; the dialog is cancelled."""
     from headroom.interfaces.gtk.confirm import confirm_clean
+
     ran = []
     dlg = confirm_clean(win, plan, lambda: ran.append(1))
     pump(0.2)
@@ -328,7 +378,7 @@ def test_confirm_wording_user_files_permanent_delete(app):
     assert CACHE_LINE not in body
     assert boxes == [FILES_BOX] and gate == (False, True)
     body, boxes, _gate = _confirm_texts(app.window, _wording_plan(app.home, user_delete=1, rating="safe"))
-    assert "1 file (1.0\u00a0kB)" in body and boxes == [FILES_BOX]   # even a safe-rated plan needs the box
+    assert "1 file (1.0\u00a0kB)" in body and boxes == [FILES_BOX]  # even a safe-rated plan needs the box
 
 
 def test_confirm_wording_mixed_plan_keeps_both(app):
@@ -348,6 +398,7 @@ def test_confirm_wording_trash_moves_keep_todays_text(app):
 def _report(plan, trashed_keys):
     """A finished report for *plan*: items in *trashed_keys* were moved to a fake Trash, the rest deleted."""
     from headroom.domain.models import CleanReport, ItemResult
+
     rep = CleanReport(dry_run=False)
     for it in plan.items:
         rep.items.append(ItemResult(key=it.result.key, label=it.result.label, freed=it.size, deleted=len(it.entries)))
@@ -414,17 +465,19 @@ def test_finish_toast_after_trash_offers_undo(app):
 def test_toasts_are_cleared_before_confirm_toggle_and_results(app, monkeypatch):
     """scan -> page -> Clean (the QA driver sequence) leaves no stale toast and no Adwaita CRITICAL."""
     from gi.repository import GLib
+
     win = app.window
     msgs = []
-    hid = GLib.log_set_handler("Adwaita", GLib.LogLevelFlags.LEVEL_CRITICAL,
-                               lambda domain, level, msg: msgs.append(msg))
+    hid = GLib.log_set_handler(
+        "Adwaita", GLib.LogLevelFlags.LEVEL_CRITICAL, lambda domain, level, msg: msgs.append(msg)
+    )
     was_dry = win.config["dry_run"]
     try:
         monkeypatch.setitem(win.config, "dry_run", True)
         win.dry_toggle.set_active(True)
         win.start_scan()
         assert iterate_until(lambda: not win.scanning, 60)
-        win.show_page("Code Editors")                     # straight after the scan toast, no pause
+        win.show_page("Code Editors")  # straight after the scan toast, no pause
         pump(0.5)
         assert win.live_toasts() == []
         monkeypatch.setattr(win, "_guard", lambda results, then: then(set()))
@@ -432,7 +485,7 @@ def test_toasts_are_cleared_before_confirm_toggle_and_results(app, monkeypatch):
         pump(0.3)
         win.on_clean()
         pump(0.5)
-        assert win.live_toasts() == []                    # opening the confirm cleared it
+        assert win.live_toasts() == []  # opening the confirm cleared it
         dlg = _dialog_with("Simulate")
         assert dlg is not None
         win.toast("old toast over the toggle")
@@ -440,13 +493,13 @@ def test_toasts_are_cleared_before_confirm_toggle_and_results(app, monkeypatch):
         win.dry_toggle.set_active(not win.dry_toggle.get_active())
         win.dry_toggle.set_active(not win.dry_toggle.get_active())
         pump(0.5)
-        assert win.live_toasts() == []                    # changing the toggle cleared it
+        assert win.live_toasts() == []  # changing the toggle cleared it
         next(b for b in _buttons(dlg) if isinstance(b, Gtk.Button) and b.get_label() == "Simulate").emit("clicked")
         win.toast("old toast over the progress")
         assert iterate_until(lambda: not win.cleaning, 60)
         assert win.content.get_visible_child_name() == "result"
         pump(0.5)
-        assert win.live_toasts() == []                    # the results page shows no old toast
+        assert win.live_toasts() == []  # the results page shows no old toast
         win._leave_result()
         pump(0.5)
     finally:

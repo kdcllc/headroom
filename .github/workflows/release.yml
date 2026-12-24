@@ -72,6 +72,17 @@ jobs:
           cp dist/headroom_*_all.deb dist/headroom_latest_all.deb
           (cd dist && sha256sum *.deb > SHA256SUMS && cat SHA256SUMS)
 
+      - name: Verify release asset contract
+        # headroom/domain/updates.py and helper/headroom-helper depend on these exact asset names
+        # (headroom_latest_all.deb, SHA256SUMS, headroom_<version>_all.deb); never rename them.
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+        run: |
+          test -f dist/headroom_latest_all.deb || exit 1
+          test -f dist/SHA256SUMS || exit 1
+          grep -q ' headroom_latest_all.deb$' dist/SHA256SUMS || exit 1
+          grep -q " headroom_${VERSION}_all.deb\$" dist/SHA256SUMS || exit 1
+
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}

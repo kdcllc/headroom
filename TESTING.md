@@ -4,8 +4,8 @@
 
 | Suite | Command | Needs |
 |---|---|---|
-| Unit (§8.1): safety layer, registry, scanner, deleter, selectors, parsers, helper, procs, planner, config, log, finders, i18n, site (`tests/test_site.py`) | `make test` or `/usr/bin/python3 -m pytest tests --ignore=tests/ui` | pytest only |
-| GUI smoke (§8.2): launch, scan a fake HOME, rows/totals, preview, cancel confirmation wording, running-app guard, Trash fallback, result page and Undo toast, main-thread callbacks, Downloads finder | `make test-ui` | `python3-gi`, GTK 4.6, Adw 1.1, `xvfb` |
+| Unit (§8.1): safety layer, registry, scanner, deleter, selectors, parsers, helper, procs, planner, config, log, finders, i18n, site (`tests/test_site.py`), update check (`tests/test_updates.py`), helper `--self-update` (`tests/test_helper_self_update.py`), release asset contract (`tests/test_release_contract.py`) | `make test` or `/usr/bin/python3 -m pytest tests --ignore=tests/ui` | pytest only |
+| GUI smoke (§8.2): launch, scan a fake HOME, rows/totals, preview, cancel confirmation wording, running-app guard, Trash fallback, result page and Undo toast, main-thread callbacks, Downloads finder, update banner and Check for Updates (`tests/ui/test_updates_ui.py`) | `make test-ui` | `python3-gi`, GTK 4.6, Adw 1.1, `xvfb` |
 | Lint | `make lint` | ruff, desktop-file-utils, appstream |
 | Site screenshots | `make screenshots` (regenerates `site/screenshots/` on a fictional demo machine) | `xvfb`, ImageMagick |
 | Package | `make deb && lintian ../headroom_*_all.deb` (or `scripts/build-deb.sh`) | dpkg-dev, debhelper, dh-python, lintian |
@@ -16,7 +16,7 @@ The GUI tests replace the docker/journal/snap probes and tool lookups, so they n
 
 Prepare the VM:
 - Install Firefox (snap, default), Cursor (AppImage in `~/Applications`), VS Code from the `.deb` and as a snap (`sudo snap install code --classic`), `docker.io` (add yourself to the `docker` group, then build an image twice to create build cache), `flatpak` with one Flathub app, and a second revision of any snap (`sudo snap refresh <name> --channel=…`) so a **disabled** revision exists.
-- Install the app with `sudo apt install ./headroom_0.1.0_all.deb` and start it from the app grid.
+- Install the app with `sudo apt install ./headroom_0.2.0_all.deb` and start it from the app grid.
 
 Before you start, check the logs folder: `ls ~/.local/state/headroom/`.
 
@@ -49,6 +49,16 @@ Before you start, check the logs folder: `ls ~/.local/state/headroom/`.
 | 25 | Logs | Run 31 cleans | Only 30 `clean-*.jsonl` files remain |
 | 26 | Custom cleaner | Add the README example to `~/.config/headroom/cleaners.d/`; rescan | “My App” appears under User Caches as Caution; a file with `"rating": "safe"` or a path outside `$HOME` is rejected (message in the terminal) |
 | 27 | Permanent-delete confirm | Downloads, preference “Move user files to Trash” off; tick an `.iso` → Delete permanently… | Dialog says “1 file (…) will be permanently deleted and cannot be recovered” with the checkbox “I understand these files will be permanently deleted”; cache-only plans keep “Deleted caches cannot be restored” |
+| 28 | Automatic update check | Publish a release newer than the installed one (non-prerelease, with the `.deb` asset); start the app and wait about 3 s | Banner “Headroom <ver> is available” with Install…, View Release, Skip This Version and a close button; no automatic check if one ran within the last 24 h (`last_update_check` in `~/.config/headroom/config.json`) |
+| 29 | Check for Updates, up to date | Primary menu → Check for Updates on the newest version | Toast “Headroom is up to date (<ver>)” (a manual check ignores the 24 h throttle and Skip This Version) |
+| 30 | Check for Updates, offline | Disconnect the network; Check for Updates | Toast “can't reach GitHub”; the automatic check stays silent when offline |
+| 31 | Skip This Version | Banner → Skip This Version; relaunch | Banner not shown again for that version (`skipped_version`); Check for Updates still reports it |
+| 32 | Preferences toggle | Preferences → Updates → turn off “Automatic update checks”; relaunch | No automatic check or banner; Check for Updates still works |
+| 33 | Install update | Banner → Install… → confirm | Dialog shows the version and release notes; exactly **one** polkit prompt; banner reads “Updated to <ver>” with Restart Now, which relaunches Headroom |
+| 34 | Update cancel | Same as 33, cancel the password dialog | Toast “Update cancelled”; installed version unchanged |
+| 35 | Per-user install | Run from `make install-user` or a checkout with a newer release published | Banner offers View Release and Skip This Version but no Install… (notify only) |
+| 36 | Helper refuses non-root self-update | `/usr/libexec/headroom/headroom-helper --self-update` as a normal user (no pkexec) | “headroom-helper must run as root (via pkexec)”, exit 2, nothing downloaded or installed |
+| 37 | Updates disabled by env | `HEADROOM_UPDATE_CHECK=0 headroom` with a newer release published | No automatic check or banner; Check for Updates still works |
 
 ## Not covered automatically
 

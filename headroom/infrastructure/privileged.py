@@ -20,8 +20,6 @@ PKEXEC = "/usr/bin/pkexec"
 TIMEOUT = 3600
 
 
-
-
 def helper_installed(path: str = HELPER_PATH) -> bool:
     """True only for a root-owned helper that no other user can modify.
 
@@ -79,8 +77,16 @@ def _invoke(args: list[str], stdin: str | None) -> subprocess.CompletedProcess:
         if k in os.environ:
             env[k] = os.environ[k]
     try:
-        cp = subprocess.run([PKEXEC, HELPER_PATH, *args], input=stdin, capture_output=True,
-                            text=True, timeout=TIMEOUT, shell=False, env=env, check=False)
+        cp = subprocess.run(
+            [PKEXEC, HELPER_PATH, *args],
+            input=stdin,
+            capture_output=True,
+            text=True,
+            timeout=TIMEOUT,
+            shell=False,
+            env=env,
+            check=False,
+        )
     except subprocess.TimeoutExpired as exc:
         raise HelperError(N_("system helper timed out")) from exc
     if cp.returncode == 126:
@@ -95,9 +101,17 @@ def run_plan(actions: list[dict[str, Any]]) -> list[dict[str, Any]]:
     cp = _invoke(["--plan-stdin"], build_plan(actions))
     lines = _parse_lines(cp.stdout)
     if cp.returncode not in (0, 1) and not lines:
-        raise HelperError(N_("helper failed ({code}): {detail}"), code=cp.returncode,
-                          detail=cp.stderr.strip()[-300:])
+        raise HelperError(N_("helper failed ({code}): {detail}"), code=cp.returncode, detail=cp.stderr.strip()[-300:])
     return lines
+
+
+def run_self_update() -> dict[str, Any]:
+    """Ask the helper to install the latest release; returns its ``self.update`` line."""
+    cp = _invoke(["--self-update"], None)
+    for line in _parse_lines(cp.stdout):
+        if line.get("id") == "self.update":
+            return line
+    raise HelperError(N_("helper failed ({code}): {detail}"), code=cp.returncode, detail=cp.stderr.strip()[-300:])
 
 
 def scan_all() -> tuple[dict[str, int], dict[str, Any]]:

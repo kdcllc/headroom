@@ -13,6 +13,7 @@ from typing import Any, Protocol
 
 from ..domain.models import CleanerDef, CleanPlan, CleanReport, ItemResult, RunningSpec, ScanResult
 from ..domain.paths import SafetyPolicy
+from ..domain.updates import ReleaseInfo
 
 OnCleaner = Callable[[CleanerDef, list[ScanResult], bool], None]
 OnProgress = Callable[[str, int, int], None]
@@ -60,11 +61,19 @@ class Backend(Protocol):
 
     def load_registry(self, policy: SafetyPolicy) -> RegistryView: ...
 
-    def scan(self, registry: RegistryView, settings: ScanSettings, cancel: threading.Event,
-             on_cleaner: OnCleaner, progress: OnProgress, max_workers: int) -> None: ...
+    def scan(
+        self,
+        registry: RegistryView,
+        settings: ScanSettings,
+        cancel: threading.Event,
+        on_cleaner: OnCleaner,
+        progress: OnProgress,
+        max_workers: int,
+    ) -> None: ...
 
-    def scan_cleaners(self, registry: RegistryView, cleaner_ids: set[str],
-                      settings: ScanSettings) -> Iterator[tuple[CleanerDef, list[ScanResult], bool]]: ...
+    def scan_cleaners(
+        self, registry: RegistryView, cleaner_ids: set[str], settings: ScanSettings
+    ) -> Iterator[tuple[CleanerDef, list[ScanResult], bool]]: ...
 
     def measure_root(self) -> tuple[dict[str, int], dict[str, Any]]:
         """Sizes of root-only items; raises ``domain.errors.HelperError``."""
@@ -74,10 +83,31 @@ class Backend(Protocol):
         """Which of *specs* match a running process (one process snapshot for all)."""
         ...
 
-    def clean(self, plan: CleanPlan, policy: SafetyPolicy, *, allow_permanent: bool,
-              cancel: threading.Event, progress: Callable[[int, int, str], None],
-              on_item: Callable[[ItemResult], None]) -> CleanReport: ...
+    def clean(
+        self,
+        plan: CleanPlan,
+        policy: SafetyPolicy,
+        *,
+        allow_permanent: bool,
+        cancel: threading.Event,
+        progress: Callable[[int, int, str], None],
+        on_item: Callable[[ItemResult], None],
+    ) -> CleanReport: ...
 
     def restore(self, trashed_path: str) -> None:
         """Put one trashed item back; raises ``OSError``."""
+        ...
+
+
+class UpdateSource(Protocol):
+    """Where releases come from and how one is installed."""
+
+    def fetch_latest(self) -> ReleaseInfo:
+        """The latest published release; raises ``domain.updates.UpdateError``."""
+        ...
+
+    def can_self_install(self) -> bool: ...
+
+    def install(self) -> dict[str, Any]:
+        """Install the latest release via the root helper; returns its ``self.update`` result."""
         ...

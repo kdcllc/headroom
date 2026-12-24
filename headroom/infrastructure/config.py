@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import tempfile
 from typing import Any
 
@@ -11,8 +12,8 @@ from ..domain import paths
 
 DEFAULTS: dict[str, Any] = {
     "first_run": True,
-    "dry_run": True,                  # session state (header toggle)
-    "dry_run_default": True,          # stored default; seeds dry_run at launch
+    "dry_run": True,  # session state (header toggle)
+    "dry_run_default": True,  # stored default; seeds dry_run at launch
     "show_advanced": False,
     "large_file_threshold_mb": 500,
     "workspace_stale_days": 90,
@@ -23,12 +24,15 @@ DEFAULTS: dict[str, Any] = {
     "tmp_days": 10,
     "var_tmp_days": 30,
     "project_junk_days": 30,
-    "user_file_method": "trash",      # trash | delete
+    "user_file_method": "trash",  # trash | delete
     "excluded_paths": [],
     "project_roots": ["~"],
     "large_file_roots": ["~"],
     "preview_excludes": [],
     "docker_builder_all": False,
+    "auto_update_check": True,
+    "last_update_check": 0,  # unix seconds of the last update check
+    "skipped_version": "",  # release the user chose to skip
 }
 
 BOUNDS = {
@@ -41,7 +45,10 @@ BOUNDS = {
     "tmp_days": (1, 365),
     "var_tmp_days": (7, 365),
     "project_junk_days": (0, 3650),
+    "last_update_check": (0, 2**62),
 }
+
+_VERSION_RE = re.compile(r"^[0-9][0-9A-Za-z.+~:-]{0,63}$")
 
 
 def config_dir() -> str:
@@ -98,6 +105,10 @@ class Config(dict):
                     out[key] = [v for v in value if isinstance(v, str)]
             elif isinstance(default, str):
                 if key == "user_file_method" and value not in ("trash", "delete"):
+                    continue
+                if key == "skipped_version" and not (
+                    isinstance(value, str) and (value == "" or _VERSION_RE.fullmatch(value))
+                ):
                     continue
                 if isinstance(value, str):
                     out[key] = value
