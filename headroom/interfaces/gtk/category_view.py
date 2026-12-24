@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 from typing import TYPE_CHECKING
 
-from gi.repository import Adw, Gtk, Pango
+from gi.repository import Adw, GLib, Gtk, Pango
 
 from ...domain.models import CleanerDef, ScanResult, total_size
 from ...i18n import _
@@ -124,17 +124,25 @@ class OptionRow(Adw.ActionRow):
         self.info.set_tooltip_text(_("Details"))
         self.info.update_property([Gtk.AccessibleProperty.LABEL], [_("Details")])
         pop = Gtk.Popover()
-        self.info_label = Gtk.Label(wrap=True, selectable=True, xalign=0, max_width_chars=60)
+        # width_chars gives the wrapped label a real minimum width: without it (and without
+        # propagate_natural_width on the scroller) GTK 4.6 shrinks the popover to a few pixels
+        # and wraps the text one character per line.
+        self.info_label = Gtk.Label(wrap=True, selectable=True, xalign=0, width_chars=40, max_width_chars=60)
         self.info_label.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
         self.info_label.set_margin_top(6)
         self.info_label.set_margin_bottom(6)
         self.info_label.set_margin_start(6)
         self.info_label.set_margin_end(6)
         scroller = Gtk.ScrolledWindow(
-            propagate_natural_height=True, max_content_height=420, hscrollbar_policy=Gtk.PolicyType.NEVER
+            propagate_natural_height=True,
+            propagate_natural_width=True,
+            max_content_height=420,
+            hscrollbar_policy=Gtk.PolicyType.NEVER,
         )
         scroller.set_child(self.info_label)
         pop.set_child(scroller)
+        # a selectable label grabs focus on open and GTK selects all of it; clear that
+        pop.connect("show", lambda *_a: GLib.idle_add(self._clear_info_selection))
         self.info.set_popover(pop)
         self.add_suffix(self.info)
 
@@ -145,6 +153,10 @@ class OptionRow(Adw.ActionRow):
             self.add_suffix(btn)
             self.extra_button = btn
         self.update(result)
+
+    def _clear_info_selection(self) -> bool:
+        self.info_label.select_region(0, 0)
+        return GLib.SOURCE_REMOVE
 
     def update(self, result: ScanResult) -> None:
         self.result = result
