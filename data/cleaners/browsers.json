@@ -67,6 +67,17 @@
           {"mode": "contents", "path": "{config}/GrShaderCache"},
           {"mode": "contents", "path": "{config}/GraphiteDawnCache"}
         ]
+      },
+      {
+        "id": "chrome.ondevice_model",
+        "label": "On-device AI model (Chrome)",
+        "description": "OptGuideOnDeviceModel and optimization_guide_model_store: about 3–4 GB on-device AI model; re-downloads unless on-device AI is turned off in the browser settings. Close the browser first.",
+        "rating": "caution",
+        "requires_app_closed": true,
+        "targets": [
+          {"mode": "contents", "path": "{config}/OptGuideOnDeviceModel"},
+          {"mode": "contents", "path": "{config}/*/optimization_guide_model_store"}
+        ]
       }
     ]
   },
@@ -97,6 +108,17 @@
           {"mode": "contents", "path": "{config}/*/Service Worker/ScriptCache"},
           {"mode": "contents", "path": "{config}/ShaderCache"},
           {"mode": "contents", "path": "{config}/GrShaderCache"}
+        ]
+      },
+      {
+        "id": "chromium.ondevice_model",
+        "label": "On-device AI model (Chromium)",
+        "description": "OptGuideOnDeviceModel and optimization_guide_model_store: about 3–4 GB on-device AI model; re-downloads unless on-device AI is turned off in the browser settings. Close the browser first.",
+        "rating": "caution",
+        "requires_app_closed": true,
+        "targets": [
+          {"mode": "contents", "path": "{config}/OptGuideOnDeviceModel"},
+          {"mode": "contents", "path": "{config}/*/optimization_guide_model_store"}
         ]
       }
     ]
@@ -155,6 +177,17 @@
           {"mode": "contents", "path": "{config}/*/Service Worker/CacheStorage"},
           {"mode": "contents", "path": "{config}/ShaderCache"},
           {"mode": "contents", "path": "{config}/GrShaderCache"}
+        ]
+      },
+      {
+        "id": "edge.ondevice_model",
+        "label": "On-device AI model (Edge)",
+        "description": "OptGuideOnDeviceModel and optimization_guide_model_store: about 3–4 GB on-device AI model; re-downloads unless on-device AI is turned off in the browser settings. Close the browser first.",
+        "rating": "caution",
+        "requires_app_closed": true,
+        "targets": [
+          {"mode": "contents", "path": "{config}/OptGuideOnDeviceModel"},
+          {"mode": "contents", "path": "{config}/*/optimization_guide_model_store"}
         ]
       }
     ]

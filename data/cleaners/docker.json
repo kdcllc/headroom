@@ -23,7 +23,7 @@
        "rating": "caution", "method": "command", "command": "docker.images_all", "command_only": true,
        "root_fallback": {"id": "docker.images_all"}, "probe": "docker_df:Images"},
       {"id": "docker.volumes", "overlap": "volumes", "label": "Unused anonymous volumes",
-       "description": "Runs `docker volume prune -f` (Engine 23+: anonymous volumes only). Volumes may hold databases.",
+       "description": "Runs `docker volume prune -f`. Shown only on Docker Engine 23+ (API 1.42), where prune removes anonymous volumes only. Volumes may hold databases.",
        "rating": "advanced", "method": "command", "command": "docker.volumes", "command_only": true,
        "root_fallback": {"id": "docker.volumes"}, "probe": "docker_df:Local Volumes",
        "extra_confirmation": "I understand unused volumes may contain database data that will be lost"},
@@ -32,6 +32,19 @@
        "rating": "advanced", "method": "command", "command": "docker.volumes_all", "command_only": true,
        "root_fallback": {"id": "docker.volumes", "params": {"all": true}}, "probe": "docker_df:Local Volumes",
        "extra_confirmation": "I understand ALL unused named volumes and their data will be deleted"}
+    ]
+  },
+  {
+    "id": "podman", "label": "Podman (rootless)", "category": "Docker",
+    "options": [
+      {"id": "podman.prune", "label": "Stopped containers, dangling images and build cache",
+       "description": "Runs `podman system prune -f`: removes stopped containers, dangling images and build cache. The storage is never deleted by hand. Images are pulled or rebuilt again when needed.",
+       "rating": "caution", "method": "command", "command": "podman.prune", "command_only": true,
+       "probe_paths": ["~/.local/share/containers/storage"]},
+      {"id": "podman.prune_all", "label": "All images not used by a container",
+       "description": "Runs `podman system prune -a -f`: removes every image not used by a container, plus stopped containers and build cache. Images are pulled or rebuilt again when needed.",
+       "rating": "advanced", "method": "command", "command": "podman.prune_all", "command_only": true,
+       "probe_paths": ["~/.local/share/containers/storage"]}
     ]
   }
 ]

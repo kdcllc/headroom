@@ -5,7 +5,7 @@
     {
       "id": "{id}.cache",
       "label": "HTTP, code and GPU caches",
-      "description": "Cache, Code Cache, GPUCache, Dawn*, GrShaderCache, ShaderCache and service-worker caches. Rebuilt automatically.",
+      "description": "Cache, Code Cache, GPUCache, Dawn*, GraphiteDawnCache, GrShaderCache, ShaderCache and service-worker caches. Rebuilt automatically.",
       "rating": "safe",
       "requires_app_closed": true,
       "targets": [
@@ -15,6 +15,7 @@
         {"mode": "contents", "path": "{root}/DawnCache"},
         {"mode": "contents", "path": "{root}/DawnWebGPUCache"},
         {"mode": "contents", "path": "{root}/DawnGraphiteCache"},
+        {"mode": "contents", "path": "{root}/GraphiteDawnCache"},
         {"mode": "contents", "path": "{root}/GrShaderCache"},
         {"mode": "contents", "path": "{root}/ShaderCache"},
         {"mode": "contents", "path": "{root}/Service Worker/CacheStorage"},

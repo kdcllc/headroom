@@ -39,9 +39,17 @@ class Usage:
     errors: int = 0
 
 
-def du(path: str, *, seen: set[tuple[int, int]] | None = None, dev: int | None = None,
-       cancel: threading.Event | None = None) -> Usage:
-    """Disk usage of *path* (file or tree). Never follows symlinks or crosses devices."""
+def du(
+    path: str,
+    *,
+    seen: set[tuple[int, int]] | None = None,
+    dev: int | None = None,
+    cancel: threading.Event | None = None,
+    keep: Callable[[str], bool] | None = None,
+) -> Usage:
+    """Disk usage of *path* (file or tree). Never follows symlinks or crosses devices.
+
+    Entries for which *keep(path)* is true (protected descendants) are not counted."""
     u = Usage()
     seen = seen if seen is not None else set()
     try:
@@ -77,6 +85,8 @@ def du(path: str, *, seen: set[tuple[int, int]] | None = None, dev: int | None =
                     continue
                 if est.st_dev != dev:
                     continue  # mount point below us: don't cross
+                if keep is not None and keep(e.path):
+                    continue  # protected: the deleter keeps it, so it is not reclaimable
                 _account(u, est, seen)
                 if stat.S_ISDIR(est.st_mode):
                     stack.append(e.path)
@@ -98,6 +108,7 @@ def _account(u: Usage, st: os.stat_result, seen: set[tuple[int, int]]) -> None:
 # --------------------------------------------------------------------------
 # glob without following symlinks
 # --------------------------------------------------------------------------
+
 
 def _match(name: str, pat: str) -> bool:
     if name.startswith(".") and not pat.startswith("."):
@@ -174,6 +185,7 @@ def safe_glob(pattern: str, policy: paths.SafetyPolicy | None = None) -> list[st
 # scanning options
 # --------------------------------------------------------------------------
 
+
 @dataclass
 class ScanContext:
     policy: paths.SafetyPolicy
@@ -185,6 +197,7 @@ class ScanContext:
     run_probes: bool = True
     root_sizes: dict[str, int] = field(default_factory=dict)  # from helper --scan
     root_values: dict[str, Any] = field(default_factory=dict)  # non-size values, same scan
+    gate_cache: dict[str, str | None] = field(default_factory=dict)  # version gates, per scan
 
 
 def _excluded(path: str, base: str, patterns: Iterable[str]) -> bool:
@@ -223,9 +236,8 @@ def _resolve_base(path: str, policy: paths.SafetyPolicy) -> str | None:
 def collect_target(target: Target, option: Option, ctx: ScanContext) -> list[Entry]:
     """Expand one target into sized entries."""
     policy = ctx.policy
-    action = {"trash": "trash", "truncate": "truncate", "reset_xbel": "reset_xbel"}.get(
-        option.method, "delete")
-    groups: list[tuple[str, list[str], str]] = []   # (base dir, candidate paths, group name)
+    action = {"trash": "trash", "truncate": "truncate", "reset_xbel": "reset_xbel"}.get(option.method, "delete")
+    groups: list[tuple[str, list[str], str]] = []  # (base dir, candidate paths, group name)
     for match in safe_glob(target.path, policy):
         base = _resolve_base(match, policy)
         if base is None:
@@ -238,10 +250,10 @@ def collect_target(target: Target, option: Option, ctx: ScanContext) -> list[Ent
                 continue
             groups.append((base, _children(base), _group_name(target.path, match, False)))
         else:
-            groups.append((os.path.dirname(base), [base],
-                           _group_name(target.path, os.path.dirname(match), True)))
+            groups.append((os.path.dirname(base), [base], _group_name(target.path, os.path.dirname(match), True)))
 
     env = selectors.SelectorEnv(ctx.config, now=ctx.now)
+    guard = policy.protected_below()
     entries: list[Entry] = []
     # keep_newest_n counts per base directory for ``contents`` targets and across
     # all matches of the target for glob/dir/file targets (one group per match
@@ -252,6 +264,9 @@ def collect_target(target: Target, option: Option, ctx: ScanContext) -> list[Ent
         cands = [c for c in cands if not _excluded(c, base, target.exclude)]
         if option.exclude_known:
             cands = [c for c in cands if os.path.realpath(c) not in ctx.known_dirs]
+        if target.selector in selectors.COMMAND_SELECTORS:
+            entries.extend(_command_entries(target, cands, env, ctx, guard))
+            continue
         labelled: list[tuple[str, str | None]]
         if target.selector:
             labelled = selectors.SELECTORS[target.selector](cands, target.selector_args, env)
@@ -274,24 +289,43 @@ def collect_target(target: Target, option: Option, ctx: ScanContext) -> list[Ent
                 continue
             if target.mode == "truncate" and st.st_size == 0:
                 continue  # already empty
-            kind = ("link" if stat.S_ISLNK(st.st_mode) else "dir" if stat.S_ISDIR(st.st_mode)
-                    else "file" if stat.S_ISREG(st.st_mode) else "other")
+            kind = (
+                "link"
+                if stat.S_ISLNK(st.st_mode)
+                else "dir"
+                if stat.S_ISDIR(st.st_mode)
+                else "file"
+                if stat.S_ISREG(st.st_mode)
+                else "other"
+            )
             if kind == "other":
                 continue  # sockets, fifos, devices are never touched
-            u = du(path, cancel=ctx.cancel)
+            u = du(path, cancel=ctx.cancel, keep=guard)
             e_action = "truncate" if target.mode == "truncate" else action
             companions = []
             if target.companions:
-                info = os.path.join(os.path.dirname(os.path.dirname(path)), "info",
-                                    os.path.basename(path) + ".trashinfo")
+                info = os.path.join(
+                    os.path.dirname(os.path.dirname(path)), "info", os.path.basename(path) + ".trashinfo"
+                )
                 if os.path.lexists(info):
                     companions.append(info)
-            group.append(Entry(
-                path=path, root=policy.root_for(path) or os.path.dirname(path), kind=kind,
-                size=u.disk, apparent=u.apparent, count=max(u.count, 1),
-                mtime=u.newest or st.st_mtime, action=e_action, label=label,
-                group=gname, companions=companions, dev=st.st_dev, ino=st.st_ino,
-            ))
+            group.append(
+                Entry(
+                    path=path,
+                    root=policy.root_for(path) or os.path.dirname(path),
+                    kind=kind,
+                    size=u.disk,
+                    apparent=u.apparent,
+                    count=max(u.count, 1),
+                    mtime=u.newest or st.st_mtime,
+                    action=e_action,
+                    label=label,
+                    group=gname,
+                    companions=companions,
+                    dev=st.st_dev,
+                    ino=st.st_ino,
+                )
+            )
         if target.min_age_days is not None:
             days = target.min_age_days
             if isinstance(days, str) and days.startswith("$"):
@@ -309,6 +343,95 @@ def collect_target(target: Target, option: Option, ctx: ScanContext) -> list[Ent
             pool = _drop_newest(pool, int(target.keep_newest_n))
         entries.extend(pool)
     return entries
+
+
+def _command_entries(
+    target: Target, cands: list[str], env: selectors.SelectorEnv, ctx: ScanContext, guard: Callable[[str], bool]
+) -> list[Entry]:
+    """Entries of a per-entry command selector: acted on only by their command, never deleted."""
+    out: list[Entry] = []
+    for info in selectors.COMMAND_SELECTORS[target.selector or ""](cands, target.selector_args, env):
+        if ctx.cancel.is_set():
+            raise Cancelled()
+        if not ctx.policy.check(info.path):
+            continue
+        try:
+            st = os.lstat(info.path)
+        except OSError:
+            continue
+        kind = (
+            "link"
+            if stat.S_ISLNK(st.st_mode)
+            else "dir"
+            if stat.S_ISDIR(st.st_mode)
+            else "file"
+            if stat.S_ISREG(st.st_mode)
+            else "other"
+        )
+        if kind in ("link", "other"):
+            continue
+        size, apparent, count, mtime = info.size, info.apparent, info.count, info.mtime
+        if size is None:
+            u = du(info.path, cancel=ctx.cancel, keep=guard)
+            size, apparent, count, mtime = u.disk, u.apparent, max(u.count, 1), u.newest
+        out.append(
+            Entry(
+                path=info.path,
+                root=ctx.policy.root_for(info.path) or os.path.dirname(info.path),
+                kind=kind,
+                size=size,
+                apparent=apparent,
+                count=count,
+                mtime=mtime or st.st_mtime,
+                action="command",
+                label=info.label,
+                group=None,
+                dev=st.st_dev,
+                ino=st.st_ino,
+                ref=info.ref,
+                cwd=info.cwd,
+                report_only=info.report_only,
+            )
+        )
+    return out
+
+
+def _entry_command_rows(
+    option: Option, cleaner: CleanerDef, entries: list[Entry], ctx: ScanContext
+) -> list[ScanResult]:
+    """One row per entry of a per-entry command option (ollama.rm, rustup, bazel)."""
+    spec = commands.COMMANDS[option.command or ""]
+    gate = commands.gate_failure(spec.gate, ctx.gate_cache)
+    rows: list[ScanResult] = []
+    for e in sorted(entries, key=lambda x: x.path):
+        name = os.path.basename(e.ref or e.path) if spec.entry_kind == "path" else (e.ref or "")
+        row = ScanResult(
+            key=f"{option.id}:{name}",
+            option=option,
+            cleaner=cleaner,
+            label=e.label or name,
+            entries=[e],
+            size=e.size,
+            apparent=e.apparent,
+            count=e.count,
+            mtime=e.mtime,
+            detail=e.path,
+        )
+        if e.report_only:
+            row.report_only = True
+        elif gate:
+            row.unavailable = gate
+        else:
+            try:
+                argv = commands.resolve(option.command or "", e.ref, ctx.gate_cache)
+            except ValueError:
+                continue
+            if argv:
+                row.commands = [argv]
+            else:
+                row.unavailable = _("needs {tool}").format(tool=spec.tools[0])
+        rows.append(row)
+    return rows
 
 
 def _drop_newest(group: list[Entry], n: int) -> list[Entry]:
@@ -364,9 +487,21 @@ def scan_option(option: Option, cleaner: CleanerDef, ctx: ScanContext) -> list[S
     entries = _dedupe(entries)
 
     base = ScanResult(key=option.id, option=option, cleaner=cleaner, label=option.label)
+    spec = commands.COMMANDS.get(option.command or "")
+    if spec is not None and spec.entry_re:
+        return _entry_command_rows(option, cleaner, entries, ctx)
     # unprivileged tool command preferred when the tool is installed
-    if option.command:
-        argv = commands.resolve(option.command)
+    gate = commands.gate_failure(spec.gate, ctx.gate_cache) if spec is not None else None
+    if option.command and gate:
+        # fail closed: a gated option whose gate fails or is unknown has no command and
+        # no root fallback either
+        base.unavailable = gate
+    elif option.command:
+        argv = (
+            commands.resolve(option.command, gate_cache=ctx.gate_cache)
+            if spec and spec.gate
+            else commands.resolve(option.command)
+        )
         if argv:
             base.commands = [argv]
         elif option.root_fallback:
@@ -375,8 +510,7 @@ def scan_option(option: Option, cleaner: CleanerDef, ctx: ScanContext) -> list[S
             else:
                 base.unavailable = _(HELPER_MISSING)
         elif option.command_only or not entries:
-            base.unavailable = _("{tool} is not installed").format(
-                tool=commands.COMMANDS[option.command].tools[0])
+            base.unavailable = _("{tool} is not installed").format(tool=commands.COMMANDS[option.command].tools[0])
     if option.root_action:
         base.root_actions = [_resolve_params(option.root_action, ctx.config)]
         if not ctx.helper_available:
@@ -413,8 +547,7 @@ def _prune_nested(entries: list[Entry]) -> list[Entry]:
     twice; the descendant keeps its own row, so each path is sized exactly once.
     """
     all_paths = sorted({e.path for e in entries})
-    ancestors = {p for p in all_paths
-                 if any(q.startswith(p.rstrip("/") + "/") for q in all_paths)}
+    ancestors = {p for p in all_paths if any(q.startswith(p.rstrip("/") + "/") for q in all_paths)}
     return [e for e in entries if e.path not in ancestors]
 
 
@@ -476,25 +609,33 @@ def _split_rows(option: Option, cleaner: CleanerDef, entries: list[Entry]) -> li
         else:
             ident = (e.path, os.path.basename(e.path))
         buckets.setdefault(ident, []).append(e)
-    rows = [(name, (items[0].label or name) if option.group_by == "entry" else name, items)
-            for (_ident, name), items in buckets.items()]
+    rows = [
+        (name, (items[0].label or name) if option.group_by == "entry" else name, items)
+        for (_ident, name), items in buckets.items()
+    ]
     rows.sort(key=lambda r: min(e.path for e in r[2]))
     results = []
     for (name, label), (_n, _l, items) in zip(_disambiguate(rows), rows, strict=True):
-        row_spec = (procs.spec_for_child(os.path.basename(items[0].path))
-                    if option.row_running else None)
-        results.append(ScanResult(
-            key=f"{option.id}:{name}", option=option, cleaner=cleaner, label=label,
-            running=row_spec,
-            entries=items, size=sum(e.size for e in items),
-            apparent=sum(e.apparent for e in items), count=sum(e.count for e in items),
-            mtime=max(e.mtime for e in items),
-            detail=items[0].path if len(items) == 1 else os.path.dirname(items[0].path)))
+        row_spec = procs.spec_for_child(os.path.basename(items[0].path)) if option.row_running else None
+        results.append(
+            ScanResult(
+                key=f"{option.id}:{name}",
+                option=option,
+                cleaner=cleaner,
+                label=label,
+                running=row_spec,
+                entries=items,
+                size=sum(e.size for e in items),
+                apparent=sum(e.apparent for e in items),
+                count=sum(e.count for e in items),
+                mtime=max(e.mtime for e in items),
+                detail=items[0].path if len(items) == 1 else os.path.dirname(items[0].path),
+            )
+        )
     return results
 
 
-HELPER_MISSING = N_("Install the .deb (or run `sudo make install-helper`) "
-                    "to enable system cleaning")
+HELPER_MISSING = N_("Install the .deb (or run `sudo make install-helper`) to enable system cleaning")
 
 
 def root_size_for(option: Option, ctx: ScanContext) -> int | None:
@@ -551,7 +692,7 @@ def _size_probe(result: ScanResult, option: Option, ctx: ScanContext) -> None:
             else:
                 result.size_known = False
         else:
-            result.size = p.size            # a size the user can see wins over root's
+            result.size = p.size  # a size the user can see wins over root's
             result.approximate = p.approximate
         result.detail = p.detail
         return
@@ -589,9 +730,15 @@ ProgressFn = Callable[[str, int, int], None]
 ResultFn = Callable[[CleanerDef, list[ScanResult], bool], None]
 
 
-def scan(registry: Registry, ctx: ScanContext, *, progress: ProgressFn | None = None,
-         on_cleaner: ResultFn | None = None, proc_root: str = "/proc",
-         max_workers: int = MAX_WORKERS) -> dict[str, list[ScanResult]]:
+def scan(
+    registry: Registry,
+    ctx: ScanContext,
+    *,
+    progress: ProgressFn | None = None,
+    on_cleaner: ResultFn | None = None,
+    proc_root: str = "/proc",
+    max_workers: int = MAX_WORKERS,
+) -> dict[str, list[ScanResult]]:
     """Scan every cleaner in a thread pool. Returns {cleaner id: results}.
 
     *on_cleaner* is called from worker threads; UI code must marshal it to
@@ -617,8 +764,9 @@ def scan(registry: Registry, ctx: ScanContext, *, progress: ProgressFn | None = 
                 except Cancelled:
                     break
                 except Exception as exc:  # one broken option never aborts the scan
-                    r = ScanResult(key=o.id, option=o, cleaner=c, label=o.label,
-                                   unavailable=f"scan error: {exc}", size_known=False)
+                    r = ScanResult(
+                        key=o.id, option=o, cleaner=c, label=o.label, unavailable=f"scan error: {exc}", size_known=False
+                    )
                     results.append(r)
         running = procs.is_running(c.running, procs=proc_list)
         for r in results:

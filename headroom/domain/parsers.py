@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from typing import Any, cast
 
 _DEC_UNITS = {"b": 1, "kb": 1000, "mb": 1000**2, "gb": 1000**3, "tb": 1000**4, "pb": 1000**5}
 _BIN_UNITS = {"b": 1, "k": 1024, "m": 1024**2, "g": 1024**3, "t": 1024**4, "p": 1024**5}
@@ -56,8 +57,7 @@ def parse_snap_list(output: str) -> list[dict[str, str]]:
         f = line.split()
         if len(f) < 6:
             continue
-        rows.append({"name": f[0], "version": f[1], "rev": f[2], "tracking": f[3],
-                     "publisher": f[4], "notes": f[-1]})
+        rows.append({"name": f[0], "version": f[1], "rev": f[2], "tracking": f[3], "publisher": f[4], "notes": f[-1]})
     return rows
 
 
@@ -84,9 +84,18 @@ def parse_apt_simulation(output: str) -> list[str]:
 
 
 def running_kernel_packages(uname_r: str) -> set[str]:
-    return {f"{p}-{uname_r}" for p in (
-        "linux-image", "linux-image-unsigned", "linux-modules", "linux-modules-extra",
-        "linux-headers", "linux-objects-nvidia", "linux-signatures-nvidia")}
+    return {
+        f"{p}-{uname_r}"
+        for p in (
+            "linux-image",
+            "linux-image-unsigned",
+            "linux-modules",
+            "linux-modules-extra",
+            "linux-headers",
+            "linux-objects-nvidia",
+            "linux-signatures-nvidia",
+        )
+    }
 
 
 def parse_installed_sizes(output: str) -> int:
@@ -155,8 +164,17 @@ def parse_snap_retain(output: str) -> int | None:
     return int(text) if text.isascii() and text.isdigit() and 2 <= int(text) <= 20 else None
 
 
-_TS_UNITS = {"b": 1, "kb": 1000, "mb": 1000**2, "gb": 1000**3, "tb": 1000**4,
-             "kib": 1024, "mib": 1024**2, "gib": 1024**3, "tib": 1024**4}
+_TS_UNITS = {
+    "b": 1,
+    "kb": 1000,
+    "mb": 1000**2,
+    "gb": 1000**3,
+    "tb": 1000**4,
+    "kib": 1024,
+    "mib": 1024**2,
+    "gib": 1024**3,
+    "tib": 1024**4,
+}
 
 
 def parse_timeshift_list(output: str) -> dict[str, int | str | None] | None:
@@ -179,3 +197,79 @@ def parse_timeshift_list(output: str) -> dict[str, int | str | None] | None:
     else:
         return None
     return {"snapshots": count, "device": dev.group(1), "free_bytes": free}
+
+
+# --------------------------------------------------------------------------
+# version gates, rustup, ollama, bazel
+# --------------------------------------------------------------------------
+
+
+def parse_docker_api_version(text: str) -> tuple[int, int] | None:
+    """``docker version --format '{{.Server.APIVersion}}'`` -> ``(1, 43)``."""
+    m = re.fullmatch(r"\s*(\d+)\.(\d+)\s*", text or "")
+    return (int(m.group(1)), int(m.group(2))) if m else None
+
+
+def parse_hf_version(text: str) -> tuple[int, ...] | None:
+    """``huggingface_hub version: 1.2.0`` or ``1.2.0`` -> ``(1, 2, 0)``."""
+    m = re.search(r"\d+(?:\.\d+)+", text or "")
+    return tuple(int(x) for x in m.group(0).split(".")) if m else None
+
+
+_TOML_HEADER = re.compile(r"^\s*\[")
+_TOML_STR = r"""(?:"([^"]*)"|'([^']*)')"""
+
+
+def parse_rustup_default(settings_toml: str) -> str | None:
+    """``default_toolchain = "stable-x86_64-..."`` (top-level key) -> the toolchain name."""
+    for line in (settings_toml or "").splitlines():
+        if _TOML_HEADER.match(line):
+            break
+        m = re.match(r"^\s*default_toolchain\s*=\s*" + _TOML_STR, line)
+        if m:
+            return m.group(1) or m.group(2) or None
+    return None
+
+
+def parse_rustup_pinned(settings_toml: str) -> set[str]:
+    """Toolchain values of the ``[overrides]`` table (directory pins)."""
+    out: set[str] = set()
+    inside = False
+    for line in (settings_toml or "").splitlines():
+        if _TOML_HEADER.match(line):
+            inside = line.strip() == "[overrides]"
+            continue
+        if not inside:
+            continue
+        m = re.match(r"^\s*(?:\"[^\"]*\"|'[^']*'|[^=\s]+)\s*=\s*" + _TOML_STR, line)
+        if m and (m.group(1) or m.group(2)):
+            out.add(m.group(1) or m.group(2))
+    return out
+
+
+def ollama_manifest_digests(manifest_json: str) -> list[str]:
+    """Config and layer ``digest`` values (``sha256:...``) of an Ollama manifest; ``[]`` if bad."""
+    try:
+        data: Any = json.loads(manifest_json)
+    except (TypeError, ValueError):
+        return []
+    if not isinstance(data, dict):
+        return []
+    doc = cast("dict[str, Any]", data)
+    layers = cast("list[Any]", doc.get("layers")) if isinstance(doc.get("layers"), list) else []
+    items: list[Any] = [doc.get("config"), *layers]
+    out: list[str] = []
+    for item in items:
+        digest = cast("dict[str, Any]", item).get("digest") if isinstance(item, dict) else None
+        if isinstance(digest, str) and digest not in out:
+            out.append(digest)
+    return out
+
+
+def bazel_workspace_of(do_not_build_here: str) -> str | None:
+    """The workspace path in an output base's ``DO_NOT_BUILD_HERE`` file."""
+    for line in (do_not_build_here or "").splitlines():
+        line = line.strip()
+        if line:
+            return line if line.startswith("/") else None
+    return None

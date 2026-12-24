@@ -137,5 +137,24 @@
         "targets": [{"mode": "contents", "path": "~/.var/app/com.vscodium.codium/cache"}]
       }
     ]
+  },
+  {
+    "id": "cpptools",
+    "label": "C/C++ IntelliSense cache (VS Code extension)",
+    "category": "Code Editors",
+    "running": {"process_names": ["code", "code-insiders", "codium", "cursor"]},
+    "options": [
+      {
+        "id": "cpptools.ipch",
+        "label": "IntelliSense precompiled headers",
+        "description": "~/.cache/vscode-cpptools and ~/.vscode-cpptools. The extension documents this cache as can be safely deleted; rebuilt on next IntelliSense parse.",
+        "rating": "safe",
+        "requires_app_closed": true,
+        "targets": [
+          {"mode": "contents", "path": "~/.cache/vscode-cpptools"},
+          {"mode": "contents", "path": "~/.vscode-cpptools"}
+        ]
+      }
+    ]
   }
 ]

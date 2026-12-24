@@ -8,17 +8,33 @@ Every subprocess runs with an argv list, ``shell=False``, a timeout and
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 from dataclasses import dataclass
 
 from ..domain import parsers
-from ..domain.command_specs import COMMANDS
-from ..i18n import _
+from ..domain.command_specs import COMMANDS, CommandSpec, render_args
+from ..i18n import N_, _
 
-SAFE_ENV_KEYS = ("HOME", "USER", "LOGNAME", "PATH", "XDG_RUNTIME_DIR", "XDG_CACHE_HOME",
-                 "XDG_CONFIG_HOME", "XDG_DATA_HOME", "HF_HOME", "HF_HUB_CACHE",
-                 "GOPATH", "GOCACHE", "GOMODCACHE", "CONDA_EXE", "NVM_DIR", "DOCKER_HOST")
+SAFE_ENV_KEYS = (
+    "HOME",
+    "USER",
+    "LOGNAME",
+    "PATH",
+    "XDG_RUNTIME_DIR",
+    "XDG_CACHE_HOME",
+    "XDG_CONFIG_HOME",
+    "XDG_DATA_HOME",
+    "HF_HOME",
+    "HF_HUB_CACHE",
+    "GOPATH",
+    "GOCACHE",
+    "GOMODCACHE",
+    "CONDA_EXE",
+    "NVM_DIR",
+    "DOCKER_HOST",
+)
 
 
 def tool_env() -> dict[str, str]:
@@ -46,18 +62,80 @@ def docker_accessible() -> bool:
     return which("docker") is not None and os.path.exists(sock) and os.access(sock, os.R_OK | os.W_OK)
 
 
-def resolve(command_id: str) -> list[str] | None:
-    """Exact argv for an allow-listed command, or None if the tool is missing."""
+def docker_api_version() -> tuple[int, int] | None:
+    """Server API version of the Docker daemon the user can reach, or None (unknown)."""
+    if not docker_accessible():
+        return None
+    r = run([which("docker") or "docker", "version", "--format", "{{.Server.APIVersion}}"], timeout=15)
+    return parsers.parse_docker_api_version(r.stdout) if r.ok else None
+
+
+def hf_version() -> tuple[int, ...] | None:
+    """Installed ``hf`` CLI version, or None (unknown)."""
+    path = which("hf")
+    if not path:
+        return None
+    r = run([path, "version"], timeout=15)
+    if not r.ok:
+        r = run([path, "--version"], timeout=15)
+    return parsers.parse_hf_version(r.stdout + r.stderr) if r.ok else None
+
+
+_GATE_RE = re.compile(r"(\w+)>=(\d+(?:\.\d+)*)")
+_GATE_REASONS = {
+    "docker_api": N_("needs Docker Engine 23+ (API 1.42); older engines also delete named volumes"),
+    "hf": N_("needs huggingface_hub 1.0+ (hf cache prune); older versions may delete more"),
+}
+
+
+def gate_failure(gate: str | None, cache: dict[str, str | None] | None = None) -> str | None:
+    """None when *gate* passes, else the (translated) reason the option is unavailable.
+
+    Fails closed: an unparsable gate, a missing tool or a version that cannot be read
+    all count as failed. Results are stored in *cache* (one per scan) when given.
+    """
+    if not gate:
+        return None
+    if cache is not None and gate in cache:
+        return cache[gate]
+    m = _GATE_RE.fullmatch(gate)
+    reason: str | None
+    if m is None or m.group(1) not in _GATE_REASONS:
+        reason = _("needs a version check that is not available ({gate})").format(gate=gate)
+    else:
+        need = tuple(int(x) for x in m.group(2).split("."))
+        have = docker_api_version() if m.group(1) == "docker_api" else hf_version()
+        ok = have is not None and have[: len(need)] >= need and len(have) >= len(need)
+        reason = None if ok else _(_GATE_REASONS[m.group(1)])
+    if cache is not None:
+        cache[gate] = reason
+    return reason
+
+
+def resolve(
+    command_id: str, entry: str | None = None, gate_cache: dict[str, str | None] | None = None
+) -> list[str] | None:
+    """Exact argv for an allow-listed command, or None if the tool is missing or a gate fails.
+
+    *entry* is the validated per-entry argument (see ``render_args``; ``ValueError`` if bad).
+    """
     spec = COMMANDS.get(command_id)
     if spec is None:
         raise KeyError(f"command not in allow-list: {command_id}")
+    args = render_args(spec, entry)
+    if gate_failure(spec.gate, gate_cache):
+        return None
     if spec.needs_docker and not docker_accessible():
         return None
     for tool in (*spec.tools, *spec.extra_tools):
         path = which(tool)
         if path:
-            return [path, *spec.args]
+            return [path, *args]
     return None
+
+
+def spec_of(command_id: str | None) -> CommandSpec | None:
+    return COMMANDS.get(command_id or "")
 
 
 @dataclass
@@ -73,14 +151,28 @@ class CommandResult:
         return self.returncode == 0 and not self.timed_out
 
 
-def run(argv: list[str], timeout: int = 600, input_text: str | None = None,
-        env: dict[str, str] | None = None) -> CommandResult:
+def run(
+    argv: list[str],
+    timeout: int = 600,
+    input_text: str | None = None,
+    env: dict[str, str] | None = None,
+    cwd: str | None = None,
+) -> CommandResult:
     """Run a command safely: argv list, no shell, timeout, LANG=C."""
     if not isinstance(argv, list) or not argv or not all(isinstance(a, str) for a in argv):
         raise ValueError("argv must be a non-empty list of strings")
     try:
-        cp = subprocess.run(argv, input=input_text, capture_output=True, text=True,
-                            timeout=timeout, shell=False, env=env or tool_env(), check=False)
+        cp = subprocess.run(
+            argv,
+            input=input_text,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            shell=False,
+            env=env or tool_env(),
+            check=False,
+            cwd=cwd,
+        )
         return CommandResult(argv, cp.returncode, cp.stdout, cp.stderr)
     except subprocess.TimeoutExpired as exc:
         out = exc.stdout if isinstance(exc.stdout, str) else ""
@@ -128,6 +220,7 @@ def tool_cache_dir(kind: str) -> str | None:
 # size probes for command / root items (read-only)
 # --------------------------------------------------------------------------
 
+
 @dataclass
 class Probe:
     size: int | None
@@ -160,8 +253,11 @@ def probe(probe_id: str, config: dict | None = None) -> Probe:
         keep = int(config.get("journal_size_mb", 200)) * 1024 * 1024
         if not usage:
             return Probe(None, detail=_("journal size needs root"))
-        return Probe(max(0, usage - keep), approximate=True,
-                     detail=_("journal uses {mib} MiB").format(mib=usage // (1024 * 1024)))
+        return Probe(
+            max(0, usage - keep),
+            approximate=True,
+            detail=_("journal uses {mib} MiB").format(mib=usage // (1024 * 1024)),
+        )
     if probe_id == "snap_disabled":
         snap = which("snap")
         if not snap:

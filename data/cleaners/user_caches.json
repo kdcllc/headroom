@@ -81,6 +81,31 @@
     ]
   },
   {
+    "id": "steam", "label": "Steam", "category": "User Caches",
+    "running": {"process_names": ["steam"], "flatpak_ids": ["com.valvesoftware.Steam"]},
+    "options": [
+      {
+        "id": "steam.shadercache",
+        "label": "Steam shader cache",
+        "description": "steamapps/shadercache of every game (native and Flatpak Steam). Shaders recompile the next time a game runs, so it may stutter briefly. Close Steam first.",
+        "rating": "safe",
+        "requires_app_closed": true,
+        "targets": [
+          {"mode": "contents", "path": "~/.local/share/Steam/steamapps/shadercache"},
+          {"mode": "contents", "path": "~/.var/app/com.valvesoftware.Steam/.local/share/Steam/steamapps/shadercache"}
+        ]
+      },
+      {
+        "id": "steam.htmlcache",
+        "label": "Steam web browser cache",
+        "description": "config/htmlcache used by Steam's built-in browser. Rebuilt automatically. It holds cookies of Steam's built-in browser, so store and web views may sign you out (the Steam client login is kept). Close Steam first.",
+        "rating": "caution",
+        "requires_app_closed": true,
+        "targets": [{"mode": "contents", "path": "~/.local/share/Steam/config/htmlcache"}]
+      }
+    ]
+  },
+  {
     "id": "other-caches", "label": "Other application caches (~/.cache)", "category": "User Caches",
     "options": [
       {
@@ -99,7 +124,9 @@
                                  "ms-playwright", "puppeteer", "Cypress", "unity3d", "mozilla",
                                  "google-chrome", "chromium", "BraveSoftware", "microsoft-edge",
                                  "spotify", "bundle", "librewolf", "radv_builtin_shaders*",
-                                 "headroom", "ibus", "dconf", "keyring-*"]}]
+                                 "headroom", "ibus", "dconf", "keyring-*",
+                                 "vscode-cpptools", "bazel", "ccache", "sccache", "deno",
+                                 "pre-commit", "mise", "vcpkg"]}]
       }
     ]
   }

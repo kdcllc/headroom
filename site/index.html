@@ -44,7 +44,7 @@
       <li><strong>Preview before you clean.</strong> Preview lists every path, its size, type and date, plus the exact argv of any command.</li>
       <li><strong>User files go to the Trash.</strong> Downloads, large files and project junk are moved to the Trash; permanent delete is a separate, confirmed action.</li>
       <li><strong>Ratings.</strong> Only Safe items whose app is not running are pre-selected. Caution items are never pre-selected, and Advanced items are hidden unless you turn them on.</li>
-      <li><strong>Allow-list roots and a deny-list that always wins.</strong> <code>$HOME</code>, <code>~/.ssh</code>, <code>~/.gnupg</code>, keyrings, Firefox profiles, editor settings and keybindings, <code>~/Documents</code>, <code>~/Pictures</code>, <code>~/Desktop</code> and system directories are never touched.</li>
+      <li><strong>Allow-list roots and a deny-list that always wins.</strong> <code>$HOME</code>, <code>~/.ssh</code>, <code>~/.gnupg</code>, keyrings, Firefox and Thunderbird profiles, installed programs (<code>~/.cargo/bin</code>, <code>~/go/bin</code>), coding-agent sign-ins and history, model-tool keys, editor settings and keybindings, <code>~/Documents</code>, <code>~/Pictures</code>, <code>~/Desktop</code> and system directories are never touched.</li>
       <li><strong>No symlink following</strong>, and every entry is re-checked at delete time.</li>
       <li><strong>No shell anywhere.</strong> Every subprocess call uses argv lists with a timeout.</li>
       <li><strong>Root actions go through one polkit prompt</strong> and a small helper that accepts only a fixed list of action IDs. The app never asks for a password at startup and never kills processes.</li>

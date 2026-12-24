@@ -67,8 +67,11 @@ class OverviewPage(Gtk.ScrolledWindow):
         self.top = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
         self.top.add_css_class("boxed-list")
         box.append(self.top)
-        self.hint = Adw.StatusPage(icon_name="edit-find-symbolic", title=_("Nothing scanned yet"),
-                                   description=_("Press Scan to measure caches, logs and leftovers."))
+        self.hint = Adw.StatusPage(
+            icon_name="edit-find-symbolic",
+            title=_("Nothing scanned yet"),
+            description=_("Press Scan to measure caches, logs and leftovers."),
+        )
         box.append(self.hint)
         self.refresh_disks()
         self.update([])
@@ -87,8 +90,11 @@ class OverviewPage(Gtk.ScrolledWindow):
     def update(self, results) -> None:
         clear_box(self.top)
         show_adv = self.window.config["show_advanced"]
-        rows = [r for r in results if not r.option.report_only and r.size_known and r.size > 0
-                and (show_adv or r.rating != "advanced")]
+        rows = [
+            r
+            for r in results
+            if not r.is_report_only and r.size_known and r.size > 0 and (show_adv or r.rating != "advanced")
+        ]
         rows.sort(key=lambda r: r.size, reverse=True)
         for r in rows[:10]:
             row = Adw.ActionRow(title=esc(r.label))
@@ -100,8 +106,7 @@ class OverviewPage(Gtk.ScrolledWindow):
             go = Gtk.Button(icon_name="go-next-symbolic", valign=Gtk.Align.CENTER)
             go.add_css_class("flat")
             go.set_tooltip_text(_("Show in {cat}").format(cat=r.cleaner.category))
-            go.update_property([Gtk.AccessibleProperty.LABEL],
-                               [_("Show in {cat}").format(cat=r.cleaner.category)])
+            go.update_property([Gtk.AccessibleProperty.LABEL], [_("Show in {cat}").format(cat=r.cleaner.category)])
             go.connect("clicked", lambda _b, cat=r.cleaner.category: self.window.show_page(cat))
             row.add_suffix(go)
             row.set_activatable_widget(go)

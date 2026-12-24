@@ -5,7 +5,7 @@
     {
       "id": "{id}.cache",
       "label": "HTTP, code and GPU caches",
-      "description": "Chromium HTTP cache, V8 compiled JavaScript, GPU and WebGPU shader caches. Rebuilt automatically.",
+      "description": "Chromium HTTP cache, V8 compiled JavaScript, GPU, Dawn/Graphite and WebGPU shader caches. Rebuilt automatically.",
       "rating": "safe",
       "requires_app_closed": true,
       "targets": [
@@ -15,6 +15,7 @@
         {"mode": "contents", "path": "{config}/DawnCache"},
         {"mode": "contents", "path": "{config}/DawnWebGPUCache"},
         {"mode": "contents", "path": "{config}/DawnGraphiteCache"},
+        {"mode": "contents", "path": "{config}/GraphiteDawnCache"},
         {"mode": "contents", "path": "{config}/GrShaderCache"},
         {"mode": "contents", "path": "{config}/ShaderCache"},
         {"mode": "contents", "path": "{config}/Shared Dictionary"}

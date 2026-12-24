@@ -9,6 +9,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, replace
 
 from . import paths
+from .command_specs import COMMANDS, render_args
 from .models import CleanPlan, Entry, PlanItem, ScanResult
 
 PREVIEW_LIMIT = 5000
@@ -22,9 +23,15 @@ def is_user_content(r: ScanResult, e: Entry) -> bool:
     return e.path == dl or e.path.startswith(dl.rstrip("/") + "/")
 
 
-def build_plan(results: Iterable[ScanResult], *, dry_run: bool,
-               excludes: Iterable[str] = (), skip_cleaners: Iterable[str] = (),
-               user_file_method: str = "trash", permanent: bool = False) -> CleanPlan:
+def build_plan(
+    results: Iterable[ScanResult],
+    *,
+    dry_run: bool,
+    excludes: Iterable[str] = (),
+    skip_cleaners: Iterable[str] = (),
+    user_file_method: str = "trash",
+    permanent: bool = False,
+) -> CleanPlan:
     """Plan for the given (selected) results.
 
     *excludes*: paths the user unticked in the preview. *skip_cleaners*:
@@ -43,31 +50,41 @@ def build_plan(results: Iterable[ScanResult], *, dry_run: bool,
         if r.requires_app_closed and (r.cleaner.id in skip or r.key in skip):
             continue
         cmds = [list(a) for a in r.commands]
-        if cmds and not _then_delete(r):
-            entries: list[Entry] = []
+        spec = COMMANDS.get(r.option.command or "")
+        entries: list[Entry]
+        if spec is not None and spec.entry_re and cmds:
+            # per-entry command: the rendered argv of each kept entry; the entry stays in the
+            # plan item so the deleter can re-validate it, but it is never deleted
+            entries = [e for e in r.entries if os.path.abspath(e.path) not in ex and not e.report_only]
+            try:
+                cmds = [[cmds[0][0], *render_args(spec, e.ref)] for e in entries]
+            except ValueError:
+                continue
+        elif cmds and not _then_delete(r):
+            entries = []
         else:
-            entries = [replace(e, action="trash") if to_trash and e.action == "delete"
-                       and is_user_content(r, e) else e
-                       for e in r.entries if os.path.abspath(e.path) not in ex]
+            entries = [
+                replace(e, action="trash") if to_trash and e.action == "delete" and is_user_content(r, e) else e
+                for e in r.entries
+                if os.path.abspath(e.path) not in ex
+            ]
         if not (entries or cmds or r.root_actions):
             continue
-        items.append(PlanItem(result=r, entries=entries, commands=cmds,
-                              root_actions=[dict(a) for a in r.root_actions]))
+        items.append(PlanItem(result=r, entries=entries, commands=cmds, root_actions=[dict(a) for a in r.root_actions]))
     return CleanPlan(items=items, dry_run=dry_run)
 
 
 def _then_delete(r: ScanResult) -> bool:
-    from .command_specs import COMMANDS
     spec = COMMANDS.get(r.option.command or "")
     return bool(spec and spec.then_delete)
 
 
 @dataclass
 class PreviewRow:
-    group: str           # option label
+    group: str  # option label
     key: str
-    kind: str            # file | dir | link | command | root
-    path: str            # path, argv or action description
+    kind: str  # file | dir | link | command | root
+    path: str  # path, argv or action description
     size: int
     mtime: float
     rating: str
@@ -82,11 +99,15 @@ def preview_rows(plan: CleanPlan) -> list[PreviewRow]:
             rows.append(PreviewRow(group, r.key, "command", " ".join(argv), r.size, 0, r.rating))
         for a in it.root_actions:
             params = " ".join(f"{k}={v}" for k, v in a.items() if k != "id")
-            rows.append(PreviewRow(group, r.key, "root", f"[root] {a['id']} {params}".strip(),
-                                   r.size, 0, r.rating))
+            rows.append(PreviewRow(group, r.key, "root", f"[root] {a['id']} {params}".strip(), r.size, 0, r.rating))
         for e in it.entries:
-            rows.append(PreviewRow(group, r.key, e.kind if e.action == "delete" else e.action,
-                                   e.path, e.size, e.mtime, r.rating))
+            if e.action == "command":
+                continue  # shown through its command row above
+            rows.append(
+                PreviewRow(
+                    group, r.key, e.kind if e.action == "delete" else e.action, e.path, e.size, e.mtime, r.rating
+                )
+            )
     return rows
 
 

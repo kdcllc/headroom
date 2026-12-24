@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import fnmatch
 import os
+import re
 import stat
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from ..i18n import N_, _
@@ -166,6 +168,18 @@ HOME_ALLOW_ROOTS = [
     "Applications",
     ".xsession-errors",
     ".xsession-errors.old",
+    ".ollama/models",
+    ".lmstudio/models",
+    ".rustup/toolchains",
+    ".rustup/tmp",
+    ".rustup/downloads",
+    ".bun/install/cache",
+    ".vscode-cpptools",
+    ".codex/log",
+    ".copilot/logs",
+    ".local/share/Steam/steamapps/shadercache",
+    ".local/share/Steam/config/htmlcache",
+    ".var/app/com.valvesoftware.Steam/.local/share/Steam/steamapps/shadercache",
 ]
 
 # Relative to $HOME. A ``**`` glob is accepted only when its static prefix lies in one of
@@ -223,7 +237,25 @@ HOME_DENY = [
     ".config/headroom",
     ".local/state/headroom",
     ".cache/pypoetry/virtualenvs",  # project environments: removed with `poetry env remove`
+    ".var/app/org.mozilla.firefox/.mozilla",
+    ".thunderbird",  # mail profiles
+    "snap/thunderbird/common/.thunderbird",
+    ".var/app/org.mozilla.Thunderbird/.thunderbird",
+    ".cargo/bin",  # installed programs
+    "go/bin",
+    ".claude",  # sign-in, memory and transcripts
+    ".codex/auth.json",
+    ".codex/sessions",
+    ".codex/history.jsonl",
+    ".gemini",
+    ".copilot",  # except HOME_DENY_EXEMPT below
+    ".config/github-copilot",
+    ".lmstudio/conversations",
+    ".lmstudio/config-presets",
 ]
+
+# Paths below a HOME_DENY entry that are not denied (their own allow roots apply).
+HOME_DENY_EXEMPT = [".copilot/logs"]
 
 # Glob patterns relative to $HOME (fnmatch: '*' also matches '/').
 HOME_DENY_GLOBS = [
@@ -232,6 +264,12 @@ HOME_DENY_GLOBS = [
     "*/User/snippets",
     "*/User/profiles",
     "*/User/globalStorage",
+    ".ollama/id_ed25519*",
+    ".cache/*/token",
+    ".cache/*/stored_tokens",
+    ".cache/**/auth.json",
+    ".cache/**/*credentials*",
+    ".cache/**/*.pem",
 ]
 
 # Explicit exceptions to HOME_DENY_GLOBS (exact basename under a denied dir).
@@ -259,7 +297,7 @@ SYSTEM_DENY = [
 @dataclass
 class Verdict:
     ok: bool
-    reason: str = ""   # English (it is also logged); show ``text`` to the user
+    reason: str = ""  # English (it is also logged); show ``text`` to the user
 
     @property
     def text(self) -> str:
@@ -342,8 +380,7 @@ class SafetyPolicy:
 
     # -- deny --------------------------------------------------------------
     def is_denied(self, candidate: str) -> bool:
-        return any(self._denied_literal(path)
-                   for path in {os.path.abspath(candidate), resolved_candidate(candidate)})
+        return any(self._denied_literal(path) for path in {os.path.abspath(candidate), resolved_candidate(candidate)})
 
     def _denied_literal(self, path: str) -> bool:
         for d in SYSTEM_DENY:
@@ -354,6 +391,12 @@ class SafetyPolicy:
         for rel in HOME_DENY:
             d = os.path.join(self.home, rel) if rel else self.home
             if path == d or (rel and (path + "/").startswith(d + "/")):
+                if any(
+                    (path + "/").startswith(os.path.join(self.home, x) + "/")
+                    for x in HOME_DENY_EXEMPT
+                    if x.startswith(rel + "/")
+                ):
+                    continue
                 return True
         for ex in self.user_excluded:
             ex = os.path.abspath(expand(ex))
@@ -370,6 +413,35 @@ class SafetyPolicy:
                 if any(fnmatch.fnmatchcase(sub, p) for p in HOME_DENY_GLOBS):
                     return True
         return False
+
+    def protected_below(self) -> Callable[[str], bool]:
+        """Fast deny test for descendants met while walking a tree that is itself allowed.
+
+        The walker visits parents before children and never descends into a kept
+        directory, so only the path itself is tested: an exact match against the literal
+        deny paths, then one combined regex over the home-relative glob patterns.
+        """
+        home_dir = self.home
+        literals = {d for d in SYSTEM_DENY if d != "/"}
+        literals.update(os.path.join(home_dir, r) for r in HOME_DENY if r)
+        literals.update(os.path.abspath(expand(x)) for x in self.user_excluded)
+        exempt = {os.path.join(home_dir, x) for x in HOME_DENY_EXEMPT}
+        literals -= exempt
+        deny_re = re.compile("|".join(fnmatch.translate(p) for p in HOME_DENY_GLOBS))
+        exc_re = re.compile("|".join(fnmatch.translate(p) for p in DENY_EXCEPTIONS))
+        prefix = home_dir + "/"
+
+        def guard(path: str) -> bool:
+            if path in literals:
+                return True
+            if path.startswith(prefix):
+                rel = path[len(prefix) :]
+                if exc_re.match(rel):
+                    return False
+                return deny_re.match(rel) is not None
+            return False
+
+        return guard
 
     # -- the main check ------------------------------------------------------
     def check(self, candidate: str, roots: list[str] | None = None) -> Verdict:

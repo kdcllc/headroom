@@ -12,8 +12,13 @@ import os
 import re
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any
 from urllib.parse import unquote, urlparse
+
+from ..domain import parsers
+from ..domain.command_specs import COMMANDS, validate_entry
+from ..i18n import _
 
 Candidate = tuple[str, "str | None"]
 SelectorFn = Callable[[list[str], dict[str, Any], "SelectorEnv"], list[Candidate]]
@@ -22,8 +27,7 @@ SelectorFn = Callable[[list[str], dict[str, Any], "SelectorEnv"], list[Candidate
 class SelectorEnv:
     """What a selector may know about the environment (config values, uid)."""
 
-    def __init__(self, config: dict[str, Any] | None = None, uid: int | None = None,
-                 now: float | None = None):
+    def __init__(self, config: dict[str, Any] | None = None, uid: int | None = None, now: float | None = None):
         self.config = config or {}
         self.uid = os.getuid() if uid is None else uid
         self.now = time.time() if now is None else now
@@ -39,6 +43,7 @@ class SelectorEnv:
 # --------------------------------------------------------------------------
 # workspaceStorage
 # --------------------------------------------------------------------------
+
 
 def workspace_target(ws_dir: str) -> tuple[str, str | None]:
     """Classify a workspaceStorage/<hash> dir.
@@ -119,11 +124,19 @@ def sel_workspace_all(paths: list[str], args: dict[str, Any], env: SelectorEnv) 
 # extensions: superseded versions
 # --------------------------------------------------------------------------
 
-_EXT_RE = re.compile(
-    r"^(?P<id>[A-Za-z0-9][\w-]*\.[\w.-]+?)-(?P<ver>\d+(?:\.\d+)*(?:[-+][0-9A-Za-z.-]+)?)$"
+_EXT_RE = re.compile(r"^(?P<id>[A-Za-z0-9][\w-]*\.[\w.-]+?)-(?P<ver>\d+(?:\.\d+)*(?:[-+][0-9A-Za-z.-]+)?)$")
+_PLATFORMS = (
+    "linux-x64",
+    "linux-arm64",
+    "linux-armhf",
+    "alpine-x64",
+    "alpine-arm64",
+    "universal",
+    "web",
+    "win32-x64",
+    "darwin-x64",
+    "darwin-arm64",
 )
-_PLATFORMS = ("linux-x64", "linux-arm64", "linux-armhf", "alpine-x64", "alpine-arm64",
-              "universal", "web", "win32-x64", "darwin-x64", "darwin-arm64")
 
 
 def parse_extension_dir(name: str) -> tuple[str, tuple[int, ...]] | None:
@@ -213,6 +226,7 @@ def sel_superseded_extensions(paths: list[str], args: dict[str, Any], env: Selec
 # misc
 # --------------------------------------------------------------------------
 
+
 def is_elf_core(path: str) -> bool:
     """True for an ELF file whose e_type is ET_CORE (4)."""
     try:
@@ -277,8 +291,7 @@ def sel_versions(paths: list[str], args: dict[str, Any], env: SelectorEnv) -> li
         if which == "current":
             out.append((newest[1], f"{product} {'.'.join(map(str, newest[0]))} (current)"))
         else:
-            out.extend((p, f"{product} {'.'.join(map(str, v))} (older version)")
-                       for v, p in items[:-1])
+            out.extend((p, f"{product} {'.'.join(map(str, v))} (older version)") for v, p in items[:-1])
     return out
 
 
@@ -289,7 +302,7 @@ def sel_hf_models(paths: list[str], args: dict[str, Any], env: SelectorEnv) -> l
         name = os.path.basename(p)
         for prefix in ("models--", "datasets--", "spaces--"):
             if name.startswith(prefix):
-                out.append((p, f"{prefix[:-3]}: {name[len(prefix):].replace('--', '/')}"))
+                out.append((p, f"{prefix[:-3]}: {name[len(prefix) :].replace('--', '/')}"))
                 break
     return out
 
@@ -337,7 +350,7 @@ def sel_maven_artifacts(paths: list[str], args: dict[str, Any], env: SelectorEnv
             is_artifact = False
             for sub in subdirs:
                 if _has_pom_or_jar(sub):
-                    is_artifact = True       # a version directory: do not descend into it
+                    is_artifact = True  # a version directory: do not descend into it
                 else:
                     stack.append(sub)
             if is_artifact:
@@ -345,6 +358,185 @@ def sel_maven_artifacts(paths: list[str], args: dict[str, Any], env: SelectorEnv
                 out.append((d, "(default group)" if group == "." else group))
     out.sort()
     return out
+
+
+# --------------------------------------------------------------------------
+# per-entry command selectors: one entry per thing a tool removes (never deleted directly)
+# --------------------------------------------------------------------------
+
+
+@dataclass
+class EntryInfo:
+    """One entry of a per-entry command row (the scanner turns it into an Entry)."""
+
+    path: str  # a path inside the option's allow root (re-validated at run time)
+    ref: str  # the command argument (see command_specs.render_args)
+    label: str
+    size: int | None = None  # None: the scanner measures ``path`` itself
+    apparent: int = 0
+    count: int = 1
+    mtime: float = 0.0
+    cwd: str | None = None
+    report_only: bool = False
+
+
+_DIGEST_RE = re.compile(r"sha256:[0-9a-f]{64}")
+_BAZEL_BASE_RE = re.compile(r"[0-9a-f]{32}")
+
+
+def _subdirs(d: str) -> list[str]:
+    try:
+        with os.scandir(d) as it:
+            return sorted(e.path for e in it if e.is_dir(follow_symlinks=False))
+    except OSError:
+        return []
+
+
+def _read_text(path: str, limit: int = 1 << 20) -> str:
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            return fh.read(limit)
+    except OSError:
+        return ""
+
+
+def ollama_ref(host: str, ns: str, model: str, tag: str) -> str:
+    if host == "registry.ollama.ai":
+        return f"{model}:{tag}" if ns == "library" else f"{ns}/{model}:{tag}"
+    return f"{host}/{ns}/{model}:{tag}"
+
+
+def entries_ollama_models(paths: list[str], args: dict[str, Any], env: SelectorEnv) -> list[EntryInfo]:
+    """``<root>/manifests/<host>/<namespace>/<model>/<tag>``: one entry per ``model:tag``.
+
+    The size counts only blobs no other model references; the host is part of the ref
+    unless it is the default registry, so ``ollama rm`` cannot hit a same-named model
+    of another registry.
+    """
+    spec = COMMANDS["ollama.rm"]
+    found: list[tuple[str, str, list[str], float]] = []  # (manifest path, ref, digests, mtime)
+    blobs_of: dict[str, str] = {}
+    for root in paths:
+        if os.path.islink(root) or not os.path.isdir(root):
+            continue
+        for host in _subdirs(os.path.join(root, "manifests")):
+            for ns in _subdirs(host):
+                for model in _subdirs(ns):
+                    try:
+                        with os.scandir(model) as it:
+                            tags = sorted((e for e in it if e.is_file(follow_symlinks=False)), key=lambda x: x.name)
+                    except OSError:
+                        continue
+                    for t in tags:
+                        ref = ollama_ref(os.path.basename(host), os.path.basename(ns), os.path.basename(model), t.name)
+                        try:
+                            validate_entry(spec, ref)
+                            mt = t.stat(follow_symlinks=False).st_mtime
+                        except (ValueError, OSError):
+                            continue
+                        digests = [
+                            d for d in parsers.ollama_manifest_digests(_read_text(t.path)) if _DIGEST_RE.fullmatch(d)
+                        ]
+                        found.append((t.path, ref, digests, mt))
+                        blobs_of[t.path] = os.path.join(root, "blobs")
+    users: dict[str, int] = {}
+    for _p, _r, digests, _m in found:
+        for d in set(digests):
+            users[d] = users.get(d, 0) + 1
+    out: list[EntryInfo] = []
+    for path, ref, digests, mt in found:
+        size = apparent = count = 0
+        for d in set(digests):
+            try:
+                st = os.lstat(os.path.join(blobs_of[path], "sha256-" + d.split(":", 1)[1]))
+            except OSError:
+                continue
+            apparent += st.st_size
+            if users[d] == 1:
+                size += st.st_blocks * 512
+                count += 1
+        out.append(
+            EntryInfo(path=path, ref=ref, label=ref, size=size, apparent=apparent, count=max(count, 1), mtime=mt)
+        )
+    return out
+
+
+def _kept_toolchain(name: str, keep: set[str]) -> bool:
+    return any(name == k or name.startswith(k + "-") for k in keep)
+
+
+def entries_rustup_toolchains(paths: list[str], args: dict[str, Any], env: SelectorEnv) -> list[EntryInfo]:
+    """Installed toolchains except the default, directory-pinned and ``RUSTUP_TOOLCHAIN`` ones.
+
+    Each excluded value matches exactly and as a ``<value>-`` prefix, so ``stable`` also
+    keeps ``stable-x86_64-unknown-linux-gnu`` (errs toward keeping more).
+    """
+    spec = COMMANDS["rustup.uninstall"]
+    out: list[EntryInfo] = []
+    for root in paths:
+        if os.path.islink(root):
+            continue
+        settings = _read_text(os.path.join(os.path.dirname(root), "settings.toml"))
+        keep = set(parsers.parse_rustup_pinned(settings))
+        default = parsers.parse_rustup_default(settings)
+        if default:
+            keep.add(default)
+        if os.environ.get("RUSTUP_TOOLCHAIN"):
+            keep.add(os.environ["RUSTUP_TOOLCHAIN"])
+        for d in _subdirs(root):
+            name = os.path.basename(d)
+            if _kept_toolchain(name, keep):
+                continue
+            try:
+                validate_entry(spec, name)
+            except ValueError:
+                continue
+            out.append(EntryInfo(path=d, ref=name, label=name))
+    return out
+
+
+def entries_bazel_output_bases(paths: list[str], args: dict[str, Any], env: SelectorEnv) -> list[EntryInfo]:
+    """``<root>/<32-hex>`` output bases; live ones expunge from their workspace, orphans are report-only."""
+    spec = COMMANDS["bazel.expunge"]
+    out: list[EntryInfo] = []
+    for root in paths:
+        if os.path.islink(root):
+            continue
+        for d in _subdirs(root):
+            name = os.path.basename(d)
+            if not _BAZEL_BASE_RE.fullmatch(name):
+                continue
+            ws = parsers.bazel_workspace_of(_read_text(os.path.join(d, "DO_NOT_BUILD_HERE")))
+            if ws and os.path.isdir(ws):
+                try:
+                    validate_entry(spec, d)
+                except ValueError:
+                    continue
+                out.append(EntryInfo(path=d, ref=d, label=ws, cwd=ws))
+            else:
+                text = _(
+                    "orphaned — workspace {ws} no longer exists; remove with "
+                    "`bazel --output_base={dir} clean --expunge` from any Bazel workspace "
+                    "or delete manually"
+                )
+                out.append(
+                    EntryInfo(path=d, ref=d, report_only=True, label=text.format(ws=ws or _("(unknown)"), dir=d))
+                )
+    return out
+
+
+COMMAND_SELECTORS: dict[str, Callable[[list[str], dict[str, Any], SelectorEnv], list[EntryInfo]]] = {
+    "ollama_models": entries_ollama_models,
+    "rustup_toolchains": entries_rustup_toolchains,
+    "bazel_output_bases": entries_bazel_output_bases,
+}
+
+
+def _as_candidates(fn: Callable[[list[str], dict[str, Any], SelectorEnv], list[EntryInfo]]) -> SelectorFn:
+    def select(paths: list[str], args: dict[str, Any], env: SelectorEnv) -> list[Candidate]:
+        return [(e.path, e.label) for e in fn(paths, args, env)]
+
+    return select
 
 
 SELECTORS: dict[str, SelectorFn] = {
@@ -358,4 +550,5 @@ SELECTORS: dict[str, SelectorFn] = {
     "hf_models": sel_hf_models,
     "dirs_only": sel_dirs_only,
     "maven_artifacts": sel_maven_artifacts,
+    **{name: _as_candidates(fn) for name, fn in COMMAND_SELECTORS.items()},
 }
