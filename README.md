@@ -69,7 +69,7 @@ Project site: <https://kdcllc.github.io/headroom/>
 - [Architecture](#architecture)
 - [Development](#development)
 - [Releases](#releases)
-- [Why not Flatpak or Snap](#why-not-flatpak-or-snap)
+- [Why a classic snap and no Flatpak](#why-a-classic-snap-and-no-flatpak)
 - [Deviations from the spec](#deviations-from-the-spec-all-on-the-safe-side)
 - [What was verified (and what wasn't)](#what-was-verified-and-what-wasnt)
 - [Contributing](#contributing)
@@ -137,6 +137,20 @@ sudo apt install ./headroom_latest_all.deb
 ```
 
 A `.deb` install can then update itself in the app (see [Updates](#updates)).
+
+### From the Snap Store
+
+Once the snap is published (see [docs/SNAP.md](docs/SNAP.md)):
+
+```sh
+sudo snap install headroom --classic
+```
+
+The snap is a **classic** snap: it runs the same stack Headroom is tested on (the core22 base's Python 3.10, plus GTK 4.6 and libadwaita 1.1 staged from the Ubuntu 22.04 archive) and cleans your system exactly like the `.deb`. Differences:
+
+- snapd updates it from the Snap Store, so the in-app GitHub update check, banner and **Check for Updates** are turned off;
+- system cleaning runs the root helper shipped inside the snap (`/snap/headroom/<revision>/usr/libexec/headroom/headroom-helper`). A snap can't install a polkit policy, so the password prompt is polkit's generic "run as the super user" dialog rather than Headroom's own message;
+- installing both the `.deb` and the snap works; each uses its own helper and cleaner definitions.
 
 ### From the .deb built locally
 
@@ -209,7 +223,7 @@ Your settings and logs stay in `~/.config/headroom/` and `$XDG_STATE_HOME/headro
 
 ## Updates
 
-Headroom checks GitHub for a newer release and, for `.deb` installs, can install it in one click.
+Headroom checks GitHub for a newer release and, for `.deb` installs, can install it in one click. Snap installs skip all of this: snapd updates them from the Snap Store.
 
 - **Check.** It reads `https://api.github.com/repos/kdcllc/headroom/releases/latest` without authentication (10 s timeout, 1 MiB cap). Drafts and prereleases are ignored. The version comes from the `headroom_<version>_all.deb` asset and is compared with Debian version ordering.
 - **When.** About 3 s after the window opens, at most once per 24 h, in a background thread. Failures are silent (a logged warning) and retried the next day. **Check for Updates** in the main menu checks on demand, ignoring the throttle and any skipped version, and reports “up to date”, “can't reach GitHub”, a rate-limit message or an unexpected response in a toast.
@@ -329,8 +343,8 @@ Threading: workers never touch GTK. Results go to the main loop with `GLib.idle_
 
 ```sh
 make venv        # uv venv on /usr/bin/python3 with --system-site-packages (sees apt's gi) + pytest, ruff, pyright, import-linter, vulture
-make test        # 718 unit tests (no GTK needed)
-make test-ui     # 82 GUI tests under xvfb (GDK_BACKEND=x11)
+make test        # 748 unit tests (no GTK needed)
+make test-ui     # 86 GUI tests, headless only (xvfb, HEADROOM_UI_HEADLESS=1; a fake HOME, nothing real is touched)
 make lint        # ruff + desktop-file-validate + appstreamcli
 make design      # design gate: pyright, import-linter layer contracts, layout, dead code
 make docs        # regenerate docs/CLEANERS.md
@@ -355,13 +369,15 @@ CI (`.github/workflows/ci.yml`) runs on `ubuntu-22.04`. It installs the apt depe
 
    The release notes show the PR title plus GitHub's generated changelog.
 
+4. The **snap** job (`.github/workflows/snap.yml`) builds the classic snap with the same version, installs it on the runner, smoke-tests it headless, attaches `headroom_<version>_amd64.snap` to the release and, when the edge-only `SNAPCRAFT_STORE_CREDENTIALS_EDGE` secret is set, publishes it to the Snap Store's `edge` channel. Promotion to `stable` is manual: **Actions → Snap promote to stable** (`.github/workflows/snap-promote.yml`) uses a separate stable-only `SNAPCRAFT_STORE_CREDENTIALS_STABLE` login in the protected `snap-stable` environment (see [docs/SNAP.md](docs/SNAP.md)). The same workflow builds and smoke-tests the snap on every pull request.
+
 For a feature release, bump `__version__` in `headroom/__init__.py` in the PR (e.g. to `0.3.0`); the next merge publishes `0.3.0+rN`.
 
 The workflow needs **Settings → Actions → General → Workflow permissions** to allow the job's `contents: write` token, which is the default for personal repositories.
 
-## Why not Flatpak or Snap
+## Why a classic snap and no Flatpak
 
-Headroom has to read and delete other apps' data across `$HOME`, call host tools (`snap`, `apt-get`, `journalctl`, `docker`, `flatpak`) and escalate through pkexec. A sandboxed build would need `--filesystem=home`, host-command escapes and a polkit bridge, which defeats the sandbox. It cleans Flatpak and Snap data, but it isn't shipped as either.
+Headroom has to read and delete other apps' data across `$HOME`, call host tools (`snap`, `apt-get`, `journalctl`, `docker`, `flatpak`) and escalate through pkexec. A sandboxed build would need `--filesystem=home`, host-command escapes and a polkit bridge, which defeats the sandbox. So there is no Flatpak and no strictly confined snap. The snap uses **classic** confinement, which runs unsandboxed like the `.deb`; publishing it needs the Snap Store's manual classic-confinement review (see [docs/SNAP.md](docs/SNAP.md)).
 
 ## Deviations from the spec (all on the safe side)
 
@@ -388,7 +404,7 @@ Headroom has to read and delete other apps' data across `$HOME`, call host tools
 ## What was verified (and what wasn't)
 
 **Verified by running, on this Ubuntu 22.04.5 machine:**
-- 718 unit tests and 82 GUI tests (Xvfb, X11) pass. ruff is clean, `desktop-file-validate` reports only a hint about the spec's `Categories` line, and `appstreamcli validate` passes.
+- 748 unit tests and 86 GUI tests (Xvfb, X11) pass. ruff is clean, `desktop-file-validate` reports only a hint about the spec's `Categories` line, and `appstreamcli validate` passes.
 - A read-only scan of a real developer home took about 30 s and found, for example, 22 GB of uv cache, 20 GB of pip cache, 16 GB of Docker build cache, a 26 GB old VS Code Insiders snap revision, and a 22.7 GB Cursor `globalStorage` (report-only).
 - A full UI flow in a throwaway `$HOME`:
   - Dry run changed nothing.

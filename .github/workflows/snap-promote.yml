@@ -1,0 +1,54 @@
+name: Snap promote to stable
+
+# Manual only: promotes a tested edge revision to the Snap Store's stable channel.
+# It uses the stable-only SNAPCRAFT_STORE_CREDENTIALS_STABLE login, stored in the
+# `snap-stable` environment (add required reviewers there so a promotion needs approval).
+on:
+  workflow_dispatch:
+    inputs:
+      revision:
+        description: Snap revision to release to stable (empty = the revision now on edge)
+        type: string
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: snap-promote
+  cancel-in-progress: false
+
+jobs:
+  promote:
+    runs-on: ubuntu-22.04
+    environment: snap-stable
+    env:
+      SNAPCRAFT_STORE_CREDENTIALS: ${{ secrets.SNAPCRAFT_STORE_CREDENTIALS_STABLE }}
+      REVISION: ${{ inputs.revision }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check inputs and credentials
+        run: |
+          if [ -z "$SNAPCRAFT_STORE_CREDENTIALS" ]; then
+            echo "::error::SNAPCRAFT_STORE_CREDENTIALS_STABLE is not set in the snap-stable environment (see docs/SNAP.md)."
+            exit 1
+          fi
+          if [ -n "$REVISION" ] && ! printf '%s' "$REVISION" | grep -Eqx '[0-9]+'; then
+            echo "::error::revision must be a number: $REVISION"
+            exit 1
+          fi
+
+      - name: Install snapcraft
+        run: sudo snap install snapcraft --classic
+
+      - name: Release to stable
+        run: |
+          NAME=$(sed -n 's/^name: //p' snap/snapcraft.yaml)
+          if [ -n "$REVISION" ]; then
+            snapcraft release "$NAME" "$REVISION" stable
+          else
+            snapcraft promote "$NAME" --from-channel latest/edge --to-channel latest/stable --yes
+          fi
+          snapcraft status "$NAME"

@@ -113,3 +113,16 @@ def _descendants(w):
         yield child
         yield from _descendants(child)
         child = child.get_next_sibling()
+
+
+def test_about_names_the_company_and_the_project_site(app):
+    app.on_about()
+    pump()
+    about = next(w for w in Gtk.Window.list_toplevels() if isinstance(w, Gtk.AboutDialog))
+    try:
+        assert about.get_website() == "https://kdcllc.github.io/headroom/"
+        assert about.get_copyright() == "© 2026 King David Consulting LLC"
+        assert about.get_authors() == ["King David Consulting LLC <info@kingdavidconsulting.com>"]
+    finally:
+        about.close()
+        pump()

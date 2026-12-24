@@ -12,7 +12,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402
 
 from .. import APP_ID, __version__  # noqa: E402
-from ..domain.help import SITE_URL  # noqa: E402
+from ..domain.help import DEVELOPER, SITE_URL  # noqa: E402
 from ..i18n import _  # noqa: E402
 from ..infrastructure.config import Config  # noqa: E402
 
@@ -73,13 +73,16 @@ class HeadroomApplication(Adw.Application):
             dlg.connect("response", lambda d, _r: self.quit())
             dlg.present()
             return
+        from ..infrastructure import packaging
         from ..infrastructure.backend import SystemBackend
         from ..infrastructure.updates import GitHubUpdateSource
         from .gtk.window import MainWindow
 
         if self.config is None:
             self.config = Config.load()
-        self.window = MainWindow(self, self.config, SystemBackend(), GitHubUpdateSource())  # composition root
+        # snaps are updated by snapd from the Snap Store: no GitHub check, banner or menu entry
+        updates = None if packaging.in_snap() else GitHubUpdateSource()
+        self.window = MainWindow(self, self.config, SystemBackend(), updates)  # composition root
         self.window.connect("close-request", self._on_close)
         self.window.present()
 
@@ -115,8 +118,8 @@ class HeadroomApplication(Adw.Application):
         about.set_license_type(Gtk.License.GPL_3_0)
         about.set_website(SITE_URL)
         about.set_website_label(_("Project website"))
-        about.set_authors(["kdcllc <info@kingdavidconsulting.com>"])
-        about.set_copyright("© 2026 kdcllc")
+        about.set_authors([f"{DEVELOPER} <info@kingdavidconsulting.com>"])
+        about.set_copyright(f"© 2026 {DEVELOPER}")
         gtk_v, adw_v = toolkit_versions()
         about.set_system_information(f"GTK {'.'.join(map(str, gtk_v))}, libadwaita {'.'.join(map(str, adw_v))}")
         about.present()

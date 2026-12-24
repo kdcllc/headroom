@@ -4,10 +4,11 @@ from __future__ import annotations
 
 from xml.sax.saxutils import escape
 
-from gi.repository import Adw, Gdk, Gtk, Pango
+from gi.repository import Adw, Gtk, Pango
 
 from ...domain import help as helpdata
 from ...i18n import _
+from . import launch
 
 
 class HelpWindow(Adw.Window):
@@ -56,8 +57,7 @@ class HelpWindow(Adw.Window):
         body.append(side)
         body.append(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL))
 
-        self.stack = Gtk.Stack(hexpand=True, vexpand=True,
-                               transition_type=Gtk.StackTransitionType.CROSSFADE)
+        self.stack = Gtk.Stack(hexpand=True, vexpand=True, transition_type=Gtk.StackTransitionType.CROSSFADE)
         for t in helpdata.TOPICS:
             self.stack.add_named(self._topic_page(t), t.id)
             row = Gtk.ListBoxRow()
@@ -66,8 +66,7 @@ class HelpWindow(Adw.Window):
             for m in ("top", "bottom"):
                 getattr(b, f"set_margin_{m}")(4)
             b.append(Gtk.Image(icon_name=t.icon))
-            b.append(Gtk.Label(label=t.translated_title(), xalign=0, hexpand=True,
-                               ellipsize=Pango.EllipsizeMode.END))
+            b.append(Gtk.Label(label=t.translated_title(), xalign=0, hexpand=True, ellipsize=Pango.EllipsizeMode.END))
             row.set_child(b)
             self.list.append(row)
             self.rows[t.id] = row
@@ -76,11 +75,18 @@ class HelpWindow(Adw.Window):
         self.set_content(root)
 
         esc_ctl = Gtk.ShortcutController()
-        esc_ctl.add_shortcut(Gtk.Shortcut.new(Gtk.ShortcutTrigger.parse_string("Escape"),
-                                              Gtk.CallbackAction.new(lambda *_a: self.close() or True)))
+        esc_ctl.add_shortcut(
+            Gtk.Shortcut.new(
+                Gtk.ShortcutTrigger.parse_string("Escape"), Gtk.CallbackAction.new(lambda *_a: self.close() or True)
+            )
+        )
         find_ctl = Gtk.ShortcutController()
-        find_ctl.add_shortcut(Gtk.Shortcut.new(Gtk.ShortcutTrigger.parse_string("<Primary>f"),
-                                               Gtk.CallbackAction.new(lambda *_a: self.search.grab_focus() or True)))
+        find_ctl.add_shortcut(
+            Gtk.Shortcut.new(
+                Gtk.ShortcutTrigger.parse_string("<Primary>f"),
+                Gtk.CallbackAction.new(lambda *_a: self.search.grab_focus() or True),
+            )
+        )
         self.add_controller(esc_ctl)
         self.add_controller(find_ctl)
         self.show_topic(topic_id or helpdata.TOPICS[0].id)
@@ -96,8 +102,14 @@ class HelpWindow(Adw.Window):
         box.append(heading)
         for text in t.translated_paragraphs():
             bullet = text.startswith("• ")
-            lbl = Gtk.Label(label=text[2:] if bullet else text, xalign=0, wrap=True, selectable=True,
-                            wrap_mode=Pango.WrapMode.WORD_CHAR, max_width_chars=80)
+            lbl = Gtk.Label(
+                label=text[2:] if bullet else text,
+                xalign=0,
+                wrap=True,
+                selectable=True,
+                wrap_mode=Pango.WrapMode.WORD_CHAR,
+                max_width_chars=80,
+            )
             if bullet:
                 row = Gtk.Box(spacing=8)
                 row.set_margin_start(12)
@@ -148,7 +160,7 @@ class HelpWindow(Adw.Window):
             self.stack.set_visible_child_name(row.topic.id)
 
     def open_uri(self, uri: str) -> None:
-        Gtk.show_uri(self, uri, Gdk.CURRENT_TIME)
+        launch.open_uri(self, uri)
 
 
 def shortcuts_xml() -> str:
@@ -160,14 +172,19 @@ def shortcuts_xml() -> str:
             f'<property name="accelerator">{escape(accel)}</property>'
             f'<property name="title">{escape(_(desc))}</property>'
             "</object></child>"
-            for accel, desc in items)
-        groups.append('<child><object class="GtkShortcutsGroup">'
-                      f'<property name="title">{escape(_(title))}</property>{shortcuts}</object></child>')
-    return ('<?xml version="1.0" encoding="UTF-8"?><interface>'
-            f'<object class="GtkShortcutsWindow" id="shortcuts"><property name="modal">1</property>'
-            f'<child><object class="GtkShortcutsSection"><property name="section-name">main</property>'
-            f'<property name="max-height">12</property>{"".join(groups)}</object></child>'
-            "</object></interface>")
+            for accel, desc in items
+        )
+        groups.append(
+            '<child><object class="GtkShortcutsGroup">'
+            f'<property name="title">{escape(_(title))}</property>{shortcuts}</object></child>'
+        )
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?><interface>'
+        f'<object class="GtkShortcutsWindow" id="shortcuts"><property name="modal">1</property>'
+        f'<child><object class="GtkShortcutsSection"><property name="section-name">main</property>'
+        f'<property name="max-height">12</property>{"".join(groups)}</object></child>'
+        "</object></interface>"
+    )
 
 
 def shortcuts_window(parent: Gtk.Window | None) -> Gtk.ShortcutsWindow:

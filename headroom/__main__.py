@@ -26,7 +26,9 @@ def main() -> int:
     app = HeadroomApplication()
     code = app.run(sys.argv)
     if app.restart_requested:
-        if os.path.exists("/usr/bin/headroom"):
+        from .infrastructure import packaging
+
+        if not packaging.in_snap() and os.path.exists("/usr/bin/headroom"):
             os.execv("/usr/bin/headroom", ["headroom"])
         os.execv(sys.executable, [sys.executable, "-m", "headroom"])
     return code

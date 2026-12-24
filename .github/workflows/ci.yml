@@ -46,7 +46,7 @@ jobs:
         # faulthandler_timeout dumps every thread's stack if a test stalls, so the log shows where
         run: >-
           dbus-run-session --config-file=tests/ui/dbus-session.conf -- xvfb-run -a -s "-screen 0 1280x900x24"
-          env GDK_BACKEND=x11 GTK_A11Y=none NO_AT_BRIDGE=1
+          env GDK_BACKEND=x11 GTK_A11Y=none NO_AT_BRIDGE=1 HEADROOM_UI_HEADLESS=1
           /usr/bin/python3 -m pytest tests/ui -v -o faulthandler_timeout=60
       - name: Build .deb
         timeout-minutes: 3 # build ~2s + lintian ~10s

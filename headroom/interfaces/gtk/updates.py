@@ -15,6 +15,7 @@ from ...application.ports import ConfigStore, UpdateSource
 from ...domain.errors import AuthCancelled
 from ...domain.updates import ReleaseInfo, UpdateBadResponse, UpdateError, due
 from ...i18n import _
+from . import launch
 from .confirm import ask
 from .util import idle
 
@@ -189,7 +190,7 @@ class UpdateController:
     # --------------------------------------------------------------- actions
     def open_release(self) -> None:
         if self.release is not None:
-            Gtk.show_uri(self.window, self.release.html_url, 0)
+            launch.open_uri(self.window, self.release.html_url)
 
     def skip(self) -> None:
         if self.release is not None:
