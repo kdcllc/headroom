@@ -54,3 +54,25 @@ reportAttributeAccessIssue = "none"
 root = "headroom/infrastructure/trash.py"
 extraPaths = ["/usr/lib/python3/dist-packages"]
 reportAttributeAccessIssue = "none"
+
+# gi.repository names are generated at runtime; root = the project dir again so headroom.* and tests.* resolve.
+[[tool.pyright.executionEnvironments]]
+root = "scripts/screenshots.py"
+extraPaths = [".", "/usr/lib/python3/dist-packages"]
+reportAttributeAccessIssue = "none"
+
+# gi.repository names are generated at runtime; root = the project dir again so headroom.* and tests.* resolve.
+[[tool.pyright.executionEnvironments]]
+root = "tests/ui"
+extraPaths = [".", "/usr/lib/python3/dist-packages"]
+reportAttributeAccessIssue = "none"
+
+# Tests are outside make design's pyright include and not type-checked by policy; the closure gate pulls them in by import basename.
+[[tool.pyright.executionEnvironments]]
+root = "tests"
+extraPaths = [".", "/usr/lib/python3/dist-packages"]
+reportArgumentType = "none"
+reportOptionalMemberAccess = "none"
+reportAttributeAccessIssue = "none"
+reportOperatorIssue = "none"
+reportOptionalIterable = "none"

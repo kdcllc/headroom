@@ -21,8 +21,7 @@ MIN_ADW = (1, 1)
 
 
 def toolkit_versions() -> tuple[tuple[int, int], tuple[int, int]]:
-    return ((Gtk.get_major_version(), Gtk.get_minor_version()),
-            (Adw.get_major_version(), Adw.get_minor_version()))
+    return ((Gtk.get_major_version(), Gtk.get_minor_version()), (Adw.get_major_version(), Adw.get_minor_version()))
 
 
 class HeadroomApplication(Adw.Application):
@@ -32,19 +31,23 @@ class HeadroomApplication(Adw.Application):
         GLib.set_application_name(_("Headroom"))
         self.config = config
         self.window = None
+        self.restart_requested = False
 
     def do_startup(self) -> None:
         Adw.Application.do_startup(self)
         Adw.StyleManager.get_default().set_color_scheme(Adw.ColorScheme.DEFAULT)
         css = Gtk.CssProvider()
         css.load_from_path(os.path.join(os.path.dirname(__file__), "gtk", "style.css"))
-        Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), css,
-                                                  Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
-        for name, cb, accels in (("preferences", self.on_preferences, ["<Primary>comma"]),
-                                 ("help", self.on_help, ["F1"]),
-                                 ("shortcuts", self.on_shortcuts, ["<Primary>question"]),
-                                 ("about", self.on_about, []),
-                                 ("quit", lambda *_a: self.quit(), ["<Primary>q"])):
+        Gtk.StyleContext.add_provider_for_display(
+            Gdk.Display.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
+        )
+        for name, cb, accels in (
+            ("preferences", self.on_preferences, ["<Primary>comma"]),
+            ("help", self.on_help, ["F1"]),
+            ("shortcuts", self.on_shortcuts, ["<Primary>question"]),
+            ("about", self.on_about, []),
+            ("quit", lambda *_a: self.quit(), ["<Primary>q"]),
+        ):
             act = Gio.SimpleAction.new(name, None)
             act.connect("activate", cb)
             self.add_action(act)
@@ -59,20 +62,24 @@ class HeadroomApplication(Adw.Application):
         gtk_v, adw_v = toolkit_versions()
         if gtk_v < MIN_GTK or adw_v < MIN_ADW:
             dlg = Gtk.MessageDialog(
-                message_type=Gtk.MessageType.ERROR, buttons=Gtk.ButtonsType.CLOSE,
+                message_type=Gtk.MessageType.ERROR,
+                buttons=Gtk.ButtonsType.CLOSE,
                 text=_("Unsupported GTK or libadwaita version"),
-                secondary_text=_("Headroom needs GTK ≥ 4.6 and libadwaita ≥ 1.1 "
-                                 "(found GTK {gtk} and libadwaita {adw}).").format(
-                    gtk=".".join(map(str, gtk_v)), adw=".".join(map(str, adw_v))))
+                secondary_text=_(
+                    "Headroom needs GTK ≥ 4.6 and libadwaita ≥ 1.1 (found GTK {gtk} and libadwaita {adw})."
+                ).format(gtk=".".join(map(str, gtk_v)), adw=".".join(map(str, adw_v))),
+            )
             dlg.set_application(self)
             dlg.connect("response", lambda d, _r: self.quit())
             dlg.present()
             return
         from ..infrastructure.backend import SystemBackend
+        from ..infrastructure.updates import GitHubUpdateSource
         from .gtk.window import MainWindow
+
         if self.config is None:
             self.config = Config.load()
-        self.window = MainWindow(self, self.config, SystemBackend())  # composition root
+        self.window = MainWindow(self, self.config, SystemBackend(), GitHubUpdateSource())  # composition root
         self.window.connect("close-request", self._on_close)
         self.window.present()
 
@@ -87,6 +94,7 @@ class HeadroomApplication(Adw.Application):
         if self.window is None or self.config is None:
             return
         from .gtk.preferences import PreferencesWindow
+
         PreferencesWindow(self.window, self.config, self.window.on_preferences_changed).present()
 
     def on_help(self, *_a) -> None:
@@ -95,6 +103,7 @@ class HeadroomApplication(Adw.Application):
 
     def on_shortcuts(self, *_a) -> None:
         from .gtk.help_window import shortcuts_window
+
         shortcuts_window(self.window).present()
 
     def on_about(self, *_a) -> None:

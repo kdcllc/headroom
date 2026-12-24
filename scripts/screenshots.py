@@ -42,6 +42,8 @@ import sys
 import tempfile
 import zlib
 
+os.environ.setdefault("HEADROOM_UPDATE_CHECK", "0")
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FAKE_USER = "alex"
 FAKE_HOME = "/home/alex"
@@ -49,13 +51,31 @@ SIZE = (1280, 800)
 # Absolute paths the UI may show besides /home/alex: "/" and the fixed system locations that the
 # bundled cleaner descriptions name (static text from data/cleaners, the same on every machine).
 FICTIONAL_SYSTEM_PATHS = {
-    "/", "/tmp", "/var/tmp", "/var/log/**/*.gz", "/var/crash/*.crash", "/var/cache/apt/archives",
-    "/var/cache/fontconfig", "/var/cache/man", "/var/lib/apport/coredump", "/var/lib/apt/lists",
-    "/var/lib/docker", "/var/lib/snapd/cache", "/var/lib/systemd/coredump",
-    "/etc/systemd/journald.conf.d/50-headroom.conf", "/timeshift/snapshots",
+    "/",
+    "/tmp",
+    "/var/tmp",
+    "/var/log/**/*.gz",
+    "/var/crash/*.crash",
+    "/var/cache/apt/archives",
+    "/var/cache/fontconfig",
+    "/var/cache/man",
+    "/var/lib/apport/coredump",
+    "/var/lib/apt/lists",
+    "/var/lib/docker",
+    "/var/lib/snapd/cache",
+    "/var/lib/systemd/coredump",
+    "/etc/systemd/journald.conf.d/50-headroom.conf",
+    "/timeshift/snapshots",
 }
-ENV_PASS = ("DISPLAY", "GDK_BACKEND", "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR",
-            "GTK_A11Y", "NO_AT_BRIDGE")
+ENV_PASS = (
+    "DISPLAY",
+    "GDK_BACKEND",
+    "XAUTHORITY",
+    "DBUS_SESSION_BUS_ADDRESS",
+    "XDG_RUNTIME_DIR",
+    "GTK_A11Y",
+    "NO_AT_BRIDGE",
+)
 STRIP_CHUNKS = {b"tEXt", b"zTXt", b"iTXt", b"eXIf", b"tIME"}
 
 
@@ -66,11 +86,20 @@ class Leak(Exception):
 # ---------------------------------------------------------------- process 1: clean environment
 def _forbidden_tokens() -> list[str]:
     import pwd
+
     real_home = os.path.realpath(os.path.expanduser("~"))
     user = pwd.getpwuid(os.getuid()).pw_name
     host = os.uname().nodename
-    toks = [os.environ.get("HOME", ""), real_home, "/tmp/", "/home/" + user, "pytest-of-" + user,
-            tempfile.gettempdir() + "/", host, ROOT]
+    toks = [
+        os.environ.get("HOME", ""),
+        real_home,
+        "/tmp/",
+        "/home/" + user,
+        "pytest-of-" + user,
+        tempfile.gettempdir() + "/",
+        host,
+        ROOT,
+    ]
     if user != FAKE_USER and len(user) >= 3:
         toks.append(user)
     return [t for t in dict.fromkeys(toks) if t and len(t) >= 3 and t not in ("/", "/home")]
@@ -80,12 +109,27 @@ def parent(args) -> int:
     demo = tempfile.mkdtemp(prefix="hr-demo-")
     home = os.path.join(demo, "home")
     os.makedirs(home)
-    env = {"HOME": home, "USER": FAKE_USER, "LOGNAME": FAKE_USER, "LANG": "C.UTF-8",
-           "PATH": "/usr/bin:/bin", "PYTHONDONTWRITEBYTECODE": "1",
-           "MESA_SHADER_CACHE_DIR": os.path.join(demo, "mesa-cache")}
+    env = {
+        "HOME": home,
+        "USER": FAKE_USER,
+        "LOGNAME": FAKE_USER,
+        "LANG": "C.UTF-8",
+        "PATH": "/usr/bin:/bin",
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "MESA_SHADER_CACHE_DIR": os.path.join(demo, "mesa-cache"),
+        "HEADROOM_UPDATE_CHECK": "0",
+    }
     env.update({k: os.environ[k] for k in ENV_PASS if k in os.environ})
-    cmd = [sys.executable, "-B", os.path.abspath(__file__), "--child", "--out", os.path.abspath(args.out),
-           "--demo", demo]
+    cmd = [
+        sys.executable,
+        "-B",
+        os.path.abspath(__file__),
+        "--child",
+        "--out",
+        os.path.abspath(args.out),
+        "--demo",
+        demo,
+    ]
     for tok in _forbidden_tokens() + [demo]:
         cmd += ["--forbid", tok]
     if args.inject_leak:
@@ -106,7 +150,7 @@ def _fallocate(path: str, size: int) -> None:
         os.close(fd)
 
 
-FAKE_NOW = 1_800_000_000   # 2027-01-15 08:00 UTC: ``time.time`` starts here, so ages never drift
+FAKE_NOW = 1_800_000_000  # 2027-01-15 08:00 UTC: ``time.time`` starts here, so ages never drift
 DAY = 86400
 DEFAULT_AGE_DAYS = 45
 
@@ -121,8 +165,9 @@ def is_system_option(option, home: str) -> bool:
     if option.root or option.root_action or option.probe:
         return True
     under = home.rstrip("/") + "/"
-    return any(not (p == home or p.startswith(under))
-               for p in [t.path for t in option.targets] + list(option.probe_paths))
+    return any(
+        not (p == home or p.startswith(under)) for p in [t.path for t in option.targets] + list(option.probe_paths)
+    )
 
 
 MB = 1_000_000
@@ -141,11 +186,19 @@ DEMO_FILES = (
     (".config/Slack/Cache/Cache_Data/f_0003d9", 140, None),
     (".config/google-chrome/Default/Cache/Cache_Data/f_00a17e", 330, None),
     (".cache/pip/http/4/2/d/9/a/42d9a1b7e3c05f68d1a24b97c0e3f5a8", 520, None),
-    (".cache/yarn/v6/npm-lodash-4.17.21-679591c564c3bffaae8454cf0b3df370c3d6911c-integrity/"
-     "node_modules/lodash/lodash.js", 610, None),
+    (
+        ".cache/yarn/v6/npm-lodash-4.17.21-679591c564c3bffaae8454cf0b3df370c3d6911c-integrity/"
+        "node_modules/lodash/lodash.js",
+        610,
+        None,
+    ),
     (".cache/go-build/3f/" + _H + "-d", 275, None),
     (".cache/thumbnails/normal/c1d2e3f4a5b60718293a4b5c6d7e8f90.png", 64, None),
-    (".cache/mozilla/firefox/k3x9q2ab.default-release/cache2/entries/9F2A6C41D8E07B35A1C4F96E2D83B07A5C1E4F92", 190, None),
+    (
+        ".cache/mozilla/firefox/k3x9q2ab.default-release/cache2/entries/9F2A6C41D8E07B35A1C4F96E2D83B07A5C1E4F92",
+        190,
+        None,
+    ),
     (".cache/spotify/Data/0a/0a1f4c9e27b3d8506f1a", 38, None),
     (".npm/_cacache/content-v2/sha512/8f/3a/" + _H + _H[:24], 480, None),
     (".local/share/Trash/files/photos-2023-backup.tar", 700, None),
@@ -193,6 +246,8 @@ def seed_demo(home: str) -> None:
 class DemoGuard:
     """The leak guard: every text of every widget, before a PNG is written."""
 
+    demo_home_real: str  # set by the caller once the demo home exists
+
     PATH_RE = re.compile(r"(?<![\w.\-+@~/<])(/[A-Za-z0-9_.\-+@~]+(?:/[^\s<>\"')\],;]*)?|/(?![\w.]))")
 
     def __init__(self, forbid: list[str], demo_home: str):
@@ -229,6 +284,7 @@ def iter_widgets(root):
 def sanitize_and_guard(guard: DemoGuard, toplevels) -> int:
     """Rewrite the demo-home prefix in all texts, then check every text; returns texts checked."""
     from gi.repository import Gtk
+
     n = 0
     for top in toplevels:
         for w in iter_widgets(top):
@@ -264,10 +320,10 @@ def strip_png(path: str) -> None:
     sig, pos, out = data[:8], 8, [data[:8]]
     assert sig == b"\x89PNG\r\n\x1a\n", "not a PNG"
     while pos < len(data):
-        (length,) = struct.unpack(">I", data[pos:pos + 4])
-        kind = data[pos + 4:pos + 8]
+        (length,) = struct.unpack(">I", data[pos : pos + 4])
+        kind = data[pos + 4 : pos + 8]
         if kind not in STRIP_CHUNKS:
-            out.append(data[pos:pos + 12 + length])
+            out.append(data[pos : pos + 12 + length])
         pos += 12 + length
     with open(path, "wb") as fh:
         fh.write(b"".join(out))
@@ -278,9 +334,9 @@ def _crc_ok(path: str) -> bool:
         data = fh.read()
     pos = 8
     while pos < len(data):
-        (length,) = struct.unpack(">I", data[pos:pos + 4])
-        body = data[pos + 4:pos + 8 + length]
-        if zlib.crc32(body) != struct.unpack(">I", data[pos + 8 + length:pos + 12 + length])[0]:
+        (length,) = struct.unpack(">I", data[pos : pos + 4])
+        body = data[pos + 4 : pos + 8 + length]
+        if zlib.crc32(body) != struct.unpack(">I", data[pos + 8 + length : pos + 12 + length])[0]:
             return False
         pos += 12 + length
     return True
@@ -289,6 +345,7 @@ def _crc_ok(path: str) -> bool:
 def child(args) -> int:
     sys.path.insert(0, ROOT)
     import gi
+
     gi.require_version("Gtk", "4.0")
     gi.require_version("Adw", "1")
     gi.require_version("GdkX11", "4.0")
@@ -327,6 +384,7 @@ def child(args) -> int:
             paths.SYSTEM_USER_ROOTS[:] = []
         reg.policy.invalidate()
         return reg
+
     registry.load_registry = load_without_system_roots
 
     real_home_dir = os.path.realpath(home)
@@ -344,8 +402,9 @@ def child(args) -> int:
             row.root_actions = [dict(option.root_action)]
             row.unavailable = _(scanner.HELPER_MISSING)
         return [row]
+
     scanner.scan_option = scan_option_fictional
-    paths.SafetyPolicy._removable_trash_roots = lambda self: []     # no /media/<user>, /run/media
+    paths.SafetyPolicy._removable_trash_roots = lambda self: []  # no /media/<user>, /run/media
     procs.iter_procs = lambda *a, **k: iter(())
     commands.which = lambda tool: None
     commands.probe = lambda *a, **k: commands.Probe(None)
@@ -359,8 +418,9 @@ def child(args) -> int:
     largefiles_view.shutil.which = lambda name: None
 
     import time
+
     t0 = time.monotonic()
-    time.time = lambda: FAKE_NOW + (time.monotonic() - t0)   # still ticks: the harness polls deadlines
+    time.time = lambda: FAKE_NOW + (time.monotonic() - t0)  # still ticks: the harness polls deadlines
     seed_demo(home)
     guard = DemoGuard(args.forbid, os.path.realpath(home))
     guard.demo_home_real = os.path.realpath(home)
@@ -372,8 +432,8 @@ def child(args) -> int:
     if win is None or not win.config["dry_run"]:
         print("screenshots: the app must run in dry-run mode", file=sys.stderr)
         return 2
-    Gtk.Settings.get_default().set_property("gtk-cursor-blink", False)   # a blinking caret differs per run
-    win.toast = lambda *a, **k: None          # no toast may cover a shot
+    Gtk.Settings.get_default().set_property("gtk-cursor-blink", False)  # a blinking caret differs per run
+    win.toast = lambda *a, **k: None  # no toast may cover a shot
     win.set_default_size(*SIZE)
     win.set_size_request(*SIZE)
     pump(0.6)
@@ -403,7 +463,7 @@ def child(args) -> int:
         print("screenshots: scan did not finish", file=sys.stderr)
         return 2
     pump(0.5)
-    for r in win.results.values():            # the guard against host sizes: every system row is fictional
+    for r in win.results.values():  # the guard against host sizes: every system row is fictional
         if is_system_option(r.option, real_home_dir) and (r.size != fictional_size(r.option.id) or r.entries):
             failures.append(f"system option {r.option.id} has a host-derived size ({r.size})")
     win.select_all_safe()
@@ -463,6 +523,7 @@ def child(args) -> int:
 
 
 def main() -> int:
+    assert __doc__ is not None, "scripts/screenshots.py needs its module docstring (used as --help text)"
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--out", default=os.path.join(ROOT, "site", "screenshots"))
     ap.add_argument("--inject-leak", metavar="TEXT", help="test hook: show TEXT in the UI; the guard must fail")

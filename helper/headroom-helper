@@ -5,6 +5,7 @@
 Usage:
     headroom-helper --plan-stdin   < {"actions": [{"id": "apt.clean"}, ...]}
     headroom-helper --scan
+    headroom-helper --self-update
 
 Security model:
   * Accepts ONLY action ids from the hard-coded ACTIONS table plus bounded
@@ -15,14 +16,20 @@ Security model:
   * Stdlib only; does not rely on $HOME or $DISPLAY (pkexec clears them).
 """
 
+import hashlib
 import json
 import os
 import re
+import shutil
+import ssl
 import stat
 import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
+import urllib.request
+from urllib.parse import urlsplit
 
 VERSION = "0.1.0"
 ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C", "LC_ALL": "C"}
@@ -46,6 +53,19 @@ FONT_CACHE = "/var/cache/fontconfig"
 FLATPAK_SYSTEM = "/var/lib/flatpak"
 JOURNALD_DROPIN = "/etc/systemd/journald.conf.d/50-headroom.conf"
 PROC = "/proc"
+
+# --self-update: every input is a hard-coded constant (never from the caller).
+UPDATE_BASE = "https://github.com/kdcllc/headroom/releases/latest/download/"
+UPDATE_DEB = "headroom_latest_all.deb"
+UPDATE_SUMS = "SHA256SUMS"
+UPDATE_HOSTS = ("github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com")
+UPDATE_MAX_DEB = 64 * 1024 * 1024
+UPDATE_MAX_SUMS = 65536
+UPDATE_HTTP_TIMEOUT = 60
+UPDATE_TMP_PARENT = "/var/tmp"
+UPDATE_PACKAGE = "headroom"
+UPDATE_VERSION_RE = re.compile(r"^[0-9][0-9A-Za-z.+~:-]{0,63}$")
+UPDATE_SUMS_RE = re.compile(r"^([0-9a-f]{64})( [ *])(.+)$")
 
 TMP_SKIP = (".X11-unix", ".ICE-unix", ".XIM-unix", ".font-unix", ".Test-unix",
             "systemd-private-", "snap-private-tmp", ".X0-lock", ".X1-lock", "tmux-")
@@ -886,13 +906,112 @@ def execute(plan):
     return lines
 
 
+def _redirect_allowed(url):
+    parts = urlsplit(url)
+    return parts.scheme == "https" and (parts.hostname or "") in UPDATE_HOSTS
+
+
+class _SafeRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not _redirect_allowed(newurl):
+            raise urllib.error.URLError("redirect refused")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _download(name, dest, limit):
+    """Fetch UPDATE_BASE + name into dest over verified HTTPS, capped at limit bytes."""
+    url = UPDATE_BASE + name
+    if not _redirect_allowed(url):
+        raise ValueError("update URL not allowed")
+    ctx = ssl.create_default_context()
+    opener = urllib.request.build_opener(urllib.request.HTTPSHandler(context=ctx), _SafeRedirect())
+    total = 0
+    with opener.open(url, timeout=UPDATE_HTTP_TIMEOUT) as resp, open(dest, "wb") as out:
+        while True:
+            chunk = resp.read(65536)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > limit:
+                raise ValueError("download exceeds size limit")
+            out.write(chunk)
+
+
+def _update_fail(error, previous=None, version=None, stderr_tail=""):
+    return {"id": "self.update", "ok": False, "version": version, "previous": previous,
+            "error": error, "stderr_tail": stderr_tail}
+
+
+def _self_update_in(tmpdir):
+    deb = os.path.join(tmpdir, UPDATE_DEB)
+    sums = os.path.join(tmpdir, UPDATE_SUMS)
+    _download(UPDATE_SUMS, sums, UPDATE_MAX_SUMS)
+    _download(UPDATE_DEB, deb, UPDATE_MAX_DEB)
+    expected = None
+    with open(sums, encoding="utf-8", errors="replace") as fh:
+        for line in fh:
+            m = UPDATE_SUMS_RE.match(line.rstrip("\n"))
+            if m and m.group(3) == UPDATE_DEB:
+                expected = m.group(1)
+                break
+    if expected is None:
+        return _update_fail("no checksum line for the package")
+    h = hashlib.sha256()
+    with open(deb, "rb") as fh:
+        for block in iter(lambda: fh.read(1 << 20), b""):
+            h.update(block)
+    if h.hexdigest() != expected:
+        return _update_fail("checksum mismatch")
+    rc, out, err = run(["dpkg-deb", "-f", deb, "Package", "Version", "Architecture"], timeout=60)
+    if rc != 0:
+        return _update_fail("cannot read package metadata", stderr_tail=tail(err))
+    fields = {}
+    for line in out.splitlines():
+        key, sep, val = line.partition(":")
+        if sep:
+            fields[key.strip()] = val.strip()
+    version = fields.get("Version", "")
+    if fields.get("Package") != UPDATE_PACKAGE or fields.get("Architecture") != "all":
+        return _update_fail("unexpected package identity")
+    if not UPDATE_VERSION_RE.match(version):
+        return _update_fail("invalid package version")
+    rc, out, err = run(["dpkg-query", "-W", "-f=${Version}", UPDATE_PACKAGE], timeout=60)
+    installed = out.strip()
+    if rc != 0 or not installed:
+        return _update_fail("cannot determine installed version", stderr_tail=tail(err))
+    rc, _out, err = run(["dpkg", "--compare-versions", version, "gt", installed], timeout=60)
+    if rc != 0:
+        return _update_fail("not newer than installed", previous=installed, version=version)
+    rc, _out, err = run(["apt-get", "install", "-y", "--no-install-recommends", "--no-remove",
+                         "-o", "DPkg::Lock::Timeout=120", os.path.abspath(deb)],
+                        timeout=900, extra_env={"DEBIAN_FRONTEND": "noninteractive"})
+    if rc != 0:
+        return _update_fail("apt-get install failed", previous=installed, version=version,
+                            stderr_tail=tail(err))
+    return {"id": "self.update", "ok": True, "version": version, "previous": installed,
+            "stderr_tail": ""}
+
+
+def self_update():
+    """Download, verify and install the latest release .deb. Never raises."""
+    tmpdir = None
+    try:
+        tmpdir = tempfile.mkdtemp(prefix="headroom-update-", dir=UPDATE_TMP_PARENT)
+        return _self_update_in(tmpdir)
+    except Exception as exc:  # report, never a traceback
+        return _update_fail(f"{type(exc).__name__}: {exc}")
+    finally:
+        if tmpdir:
+            shutil.rmtree(tmpdir, ignore_errors=True)
+
+
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     if argv == ["--version"]:
         print(VERSION)
         return 0
-    if argv not in (["--scan"], ["--plan-stdin"]):
-        print("usage: headroom-helper --scan | --plan-stdin", file=sys.stderr)
+    if argv not in (["--scan"], ["--plan-stdin"], ["--self-update"]):
+        print("usage: headroom-helper --scan | --plan-stdin | --self-update", file=sys.stderr)
         return 2
     if os.geteuid() != 0:
         print("headroom-helper must run as root (via pkexec)", file=sys.stderr)
@@ -903,6 +1022,10 @@ def main(argv=None):
         for line in scan():
             print(json.dumps(line), flush=True)
         return 0
+    if argv == ["--self-update"]:
+        line = self_update()
+        print(json.dumps(line), flush=True)
+        return 0 if line["ok"] else 1
     raw = sys.stdin.read(MAX_PLAN_BYTES + 1)
     if len(raw) > MAX_PLAN_BYTES:
         print(json.dumps({"id": None, "ok": False, "error": "plan too large"}), flush=True)

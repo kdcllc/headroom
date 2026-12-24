@@ -47,6 +47,7 @@ Project site: <https://kdcllc.github.io/headroom/>
 - **🧩 Custom cleaners**: add your own JSON cleaners under `~/.config/headroom/cleaners.d/`.
 - **❓ Built-in help**: press F1 for searchable help on the page you're on, and Ctrl+? for keyboard shortcuts.
 - **📝 Logs of every run**: one JSONL record per path or command.
+- **⬆️ Update checks**: a daily GitHub release check; `.deb` installs get a one-click, checksum-verified update, other installs a notification only. See [Updates](#updates).
 - **🪶 No extra dependencies**: Python standard library plus GI from apt. No pip, no PPAs.
 
 ## Table of contents
@@ -61,6 +62,7 @@ Project site: <https://kdcllc.github.io/headroom/>
 - [Stack](#stack-verified-on-this-ubuntu-22045-machine)
 - [Uninstall](#uninstall)
 - [Using it](#using-it)
+- [Updates](#updates)
 - [Ratings](#ratings)
 - [Safety model](#safety-model)
 - [Adding a custom cleaner](#adding-a-custom-cleaner)
@@ -104,6 +106,7 @@ Press **F5** to scan, review the pre-selected Safe items, open **Preview…**, t
 | Helper path | `/usr/libexec/headroom/headroom-helper` (root:root 0755) |
 | Config / logs | `~/.config/headroom/config.json`, `$XDG_STATE_HOME/headroom/clean-*.jsonl` (last 30 kept) |
 | Default limits | large files ≥ 500 MB · stale workspaces 90 days · journal 200 MB / 14 days · keep 2 snap revisions · `/tmp` 10 days · `/var/tmp` 30 days |
+| Updates | daily GitHub release check (`auto_update_check` on); one-click install for `.deb` installs, notify-only otherwise |
 | User files (Downloads, large files, project junk) | moved to Trash; permanent delete is a separate, confirmed action |
 
 ## Install
@@ -133,15 +136,17 @@ wget https://github.com/kdcllc/headroom/releases/latest/download/headroom_latest
 sudo apt install ./headroom_latest_all.deb
 ```
 
+A `.deb` install can then update itself in the app (see [Updates](#updates)).
+
 ### From the .deb built locally
 
 ```sh
 scripts/build-deb.sh dist              # dpkg-deb build, needs only dpkg (verified here)
 # or, with debhelper + dh-python installed:
-make deb                               # dpkg-buildpackage -us -uc -b  -> ../headroom_0.1.0_all.deb
+make deb                               # dpkg-buildpackage -us -uc -b  -> ../headroom_0.2.0_all.deb
 sudo apt install ../headroom_*_all.deb # after make deb
 # or, after scripts/build-deb.sh dist / make deb-simple:
-sudo apt install ./dist/headroom_0.1.0_all.deb
+sudo apt install ./dist/headroom_0.2.0_all.deb
 ```
 
 Then start **Headroom** from the app grid, or run `headroom`.
@@ -202,6 +207,18 @@ Your settings and logs stay in `~/.config/headroom/` and `$XDG_STATE_HOME/headro
 8. **Scan system items (requires password)** on the Overview measures root-only locations. The app never asks for a password at startup.
 9. **Help** (F1, or *Help* in the main menu) opens a searchable help window on the topic for the page you are on: getting started, scanning, ratings, preview, cleaning, dry run, system items, the finders, Trash and Undo, what is never touched, preferences, custom cleaners, logs and troubleshooting. **Keyboard Shortcuts** (Ctrl+?) lists every shortcut.
 
+## Updates
+
+Headroom checks GitHub for a newer release and, for `.deb` installs, can install it in one click.
+
+- **Check.** It reads `https://api.github.com/repos/kdcllc/headroom/releases/latest` without authentication (10 s timeout, 1 MiB cap). Drafts and prereleases are ignored. The version comes from the `headroom_<version>_all.deb` asset and is compared with Debian version ordering.
+- **When.** About 3 s after the window opens, at most once per 24 h, in a background thread. Failures are silent (a logged warning) and retried the next day. **Check for Updates** in the main menu checks on demand, ignoring the throttle and any skipped version, and reports “up to date”, “can't reach GitHub”, a rate-limit message or an unexpected response in a toast.
+- **Banner.** A newer version shows “Headroom *version* is available” with **Install…** (only for `.deb` installs: the root-owned helper is present and dpkg's `headroom` version equals the running version), **View Release**, **Skip This Version** and a close button. Other installs get notify-only.
+- **Install.** **Install…** asks for confirmation (version, release notes, and a note that the password prompt authorises the system helper), then makes one polkit prompt and runs `pkexec /usr/libexec/headroom/headroom-helper --self-update`. It is disabled while a scan or clean runs. On success you can press **Restart Now**; cancelling reports “Update cancelled” and a failure reports the reason.
+- **Helper.** `--self-update` takes no arguments and no input. It downloads `headroom_latest_all.deb` and `SHA256SUMS` itself from `github.com/kdcllc/headroom/releases/latest/download/` with certificate-verifying TLS. Redirects are allowed only to https `github.com`, `objects.githubusercontent.com` and `release-assets.githubusercontent.com`; downloads are capped at 64 MiB and 64 KiB, and go to a root-only temp directory under `/var/tmp` that is always removed. It requires a matching SHA-256, `Package: headroom`, `Architecture: all` and a version newer than the installed one, then runs `apt-get install -y --no-install-recommends --no-remove` on the file. It prints one JSON line (`self.update`).
+- **Integrity limits.** Trust rests on HTTPS plus a `SHA256SUMS` file from the same release and the control-field checks above. There is no GPG signature, so a compromised release would pass.
+- **Settings.** *Preferences → Updates → Automatic update checks* controls `auto_update_check` (default `true`). `last_update_check` (epoch seconds) and `skipped_version` are kept in `~/.config/headroom/config.json`. Setting the environment variable `HEADROOM_UPDATE_CHECK=0` disables the automatic check (the manual one still works).
+
 ## Ratings
 
 - **Safe**: a regenerable cache; the owning app rebuilds it.
@@ -219,7 +236,7 @@ The full list of every cleaner, path, method and rating is generated from the re
 - **Real sizes**: `st_blocks × 512`, with hard links counted once; the apparent size is shown in a tooltip. Removing one of several hard links counts as 0 bytes freed.
 - **One error never aborts a run.** Each failure is counted, logged and shown per item.
 - **No shell anywhere.** Every subprocess call uses argv lists, `shell=False`, a timeout and `LANG=C`.
-- **Root helper** (stdlib only). It accepts `{"actions":[{"id":…, <bounded ints/bools>}]}` and nothing else: no paths and no strings beyond the IDs. It uses a fixed `PATH`, fd-based removal for `/tmp` and `/var/tmp` (files open by any process and files modified in the last 24 h are skipped), and emits one JSON line per action. All selected root actions run in **one** pkexec call.
+- **Root helper** (stdlib only). It accepts `{"actions":[{"id":…, <bounded ints/bools>}]}` and nothing else: no paths and no strings beyond the IDs. It also has a `--self-update` mode (no arguments; see [Updates](#updates)); the cleaner action table is unchanged. It uses a fixed `PATH`, fd-based removal for `/tmp` and `/var/tmp` (files open by any process and files modified in the last 24 h are skipped), and emits one JSON line per action. All selected root actions run in **one** pkexec call.
 - **Logs**: one JSONL record per path or command (timestamp, option, path/argv, bytes, result, error), with helper output merged in.
 - **Single instance**: a fixed application ID. Clean is disabled while a scan runs, and vice versa.
 
@@ -274,9 +291,11 @@ headroom/
     parsers.py       snap / apt / journalctl / docker / flatpak output parsers
     errors.py        HelperError, AuthCancelled
     help.py          in-app help topics, F1 page mapping, keyboard shortcuts
+    updates.py       version rules, release parsing, update errors, check throttle
   application/     use cases; imports domain only (pyright strict)
-    ports.py         Backend, ConfigStore, RegistryView: what the app needs from the system
+    ports.py         Backend, ConfigStore, RegistryView, UpdateSource: what the app needs from the system
     session.py       CleanSession: scan, select, plan, running-app guard, clean, rescan, undo
+    updates.py       update-check use case (UpdateSource port is in ports.py)
   infrastructure/  adapters to the OS
     backend.py       SystemBackend: the Backend port on the real machine
     registry.py      JSON loading, templates, validation, Electron auto-discovery
@@ -284,15 +303,17 @@ headroom/
     selectors.py     stale workspaces, superseded extensions, versions, ELF core, …
     deleter.py       fd-based delete / trash / truncate, dry-run, cancel, report
     commands.py      runs allow-listed tool commands + size probes
-    privileged.py    pkexec bridge (one prompt), helper ownership check
+    privileged.py    pkexec bridge (one prompt), helper ownership check, run_self_update
+    updates.py       GitHubUpdateSource: GitHub release fetch, dpkg-query, helper install
     procs.py         running-app detection from /proc (comm, exe, cmdline, cgroup, SingletonLock)
     largefiles.py    large files, project junk, Downloads
     trash.py         freedesktop Trash (Gio when available) + restore
     config.py, log.py, disk.py
   interfaces/
-    app.py           Adw.Application; composition root (SystemBackend -> MainWindow -> CleanSession)
+    app.py           Adw.Application; composition root (SystemBackend -> MainWindow -> CleanSession; GitHubUpdateSource -> MainWindow)
     gtk/             window, category_view, overview, preview_dialog, confirm, progress_view,
-                     help_window, largefiles_view, preferences, util, style.css
+                     help_window, largefiles_view, preferences, updates (banner + controller),
+                     util, style.css
 helper/headroom-helper     root helper (stdlib only; its action ids and limits are checked
                            against the registry by tests/test_helper_contract.py)
 data/cleaners/*.json       the registry (+ _templates/)
@@ -306,8 +327,8 @@ Threading: workers never touch GTK. Results go to the main loop with `GLib.idle_
 
 ```sh
 make venv        # uv venv on /usr/bin/python3 with --system-site-packages (sees apt's gi) + pytest, ruff, pyright, import-linter, vulture
-make test        # 464 unit tests (no GTK needed)
-make test-ui     # 55 GUI tests under xvfb (GDK_BACKEND=x11)
+make test        # 571 unit tests (no GTK needed)
+make test-ui     # 81 GUI tests under xvfb (GDK_BACKEND=x11)
 make lint        # ruff + desktop-file-validate + appstreamcli
 make design      # design gate: pyright, import-linter layer contracts, layout, dead code
 make docs        # regenerate docs/CLEANERS.md
@@ -322,15 +343,17 @@ CI (`.github/workflows/ci.yml`) runs on `ubuntu-22.04`. It installs the apt depe
 `.github/workflows/release.yml` runs when a pull request is **merged** into `master`; PRs closed without merging are ignored. You can also start it by hand (*Actions → Release → Run workflow*).
 
 1. It reruns the full CI workflow on the merge commit. If any check fails, nothing is published.
-2. It stamps the version `<__version__>+r<run number>` (e.g. `0.1.0+r7`) into `headroom/__init__.py` and `debian/changelog` with `scripts/set-version.sh`. Each merge gets a unique version that `apt` sees as an upgrade.
-3. It builds the package with `debian/rules binary` and creates the GitHub Release `v0.1.0-r7` on that commit, with these assets:
+2. It stamps the version `<__version__>+r<run number>` (e.g. `0.2.0+r7`) into `headroom/__init__.py` and `debian/changelog` with `scripts/set-version.sh`. Each merge gets a unique version that `apt` sees as an upgrade.
+3. It builds the package with `debian/rules binary` and creates the GitHub Release `v0.2.0-r7` on that commit, with these assets:
    - `headroom_<version>_all.deb`
    - `headroom_latest_all.deb`, a stable name for the `releases/latest/download/` link
    - `SHA256SUMS`
 
+   A **Verify release asset contract** step then fails the job if `dist/headroom_latest_all.deb`, `dist/SHA256SUMS` or the `SHA256SUMS` lines for `headroom_latest_all.deb` and `headroom_<version>_all.deb` are missing. The in-app updater and the helper depend on those exact names (`tests/test_release_contract.py` pins them).
+
    The release notes show the PR title plus GitHub's generated changelog.
 
-For a feature release, bump `__version__` in `headroom/__init__.py` in the PR (e.g. to `0.2.0`); the next merge publishes `0.2.0+rN`.
+For a feature release, bump `__version__` in `headroom/__init__.py` in the PR (e.g. to `0.3.0`); the next merge publishes `0.3.0+rN`.
 
 The workflow needs **Settings → Actions → General → Workflow permissions** to allow the job's `contents: write` token, which is the default for personal repositories.
 
@@ -363,7 +386,7 @@ Headroom has to read and delete other apps' data across `$HOME`, call host tools
 ## What was verified (and what wasn't)
 
 **Verified by running, on this Ubuntu 22.04.5 machine:**
-- 464 unit tests and 55 GUI tests (Xvfb, X11) pass. ruff is clean, `desktop-file-validate` reports only a hint about the spec's `Categories` line, and `appstreamcli validate` passes.
+- 571 unit tests and 81 GUI tests (Xvfb, X11) pass. ruff is clean, `desktop-file-validate` reports only a hint about the spec's `Categories` line, and `appstreamcli validate` passes.
 - A read-only scan of a real developer home took about 30 s and found, for example, 22 GB of uv cache, 20 GB of pip cache, 16 GB of Docker build cache, a 26 GB old VS Code Insiders snap revision, and a 22.7 GB Cursor `globalStorage` (report-only).
 - A full UI flow in a throwaway `$HOME`:
   - Dry run changed nothing.
@@ -374,6 +397,7 @@ Headroom has to read and delete other apps' data across `$HOME`, call host tools
 
 **Not verified here** (see TESTING.md for the manual matrix):
 - **Real `pkexec` runs of the helper.** The helper wasn't installed system-wide here; all its actions are unit-tested with a mocked `subprocess.run` and temporary directories.
+- **A real self-update.** `--self-update` is tested only with mocked downloads and a mocked `apt-get`/`dpkg`; no real GitHub download or package install was run.
 - **`dpkg-buildpackage` / `debian/rules binary` / lintian.** debhelper and dh-python aren't installed on this machine, so `make deb` can't run here; CI and the release workflow build with `debian/rules binary`, and CI runs lintian.
 - **`sudo apt install ./headroom_*.deb`** on a clean VM.
 - **A Wayland session.** Only X11 was tested, via Xvfb.

@@ -10,7 +10,7 @@ from typing import Any
 
 from gi.repository import Adw, Gio, GLib, Gtk, Pango
 
-from ...application.ports import Backend, ConfigStore, RegistryView
+from ...application.ports import Backend, ConfigStore, RegistryView, UpdateSource
 from ...application.session import CleanSession
 from ...domain import paths
 from ...domain.errors import HelperError
@@ -23,35 +23,69 @@ from .largefiles_view import FinderPage
 from .overview import OverviewPage
 from .preview_dialog import PreviewDialog
 from .progress_view import ProgressView, ResultView, trash_split
+from .updates import UpdateController
 from .util import Throttle, esc, fmt_size, icon_button, idle, show_error
 
 CATEGORY_INFO = {
-    "Code Editors": ("text-editor-symbolic", _("Code Editors"),
-                     _("Caches of Cursor and the Visual Studio Code family. Settings, keybindings, snippets and the global state database are never touched.")),
-    "Electron Apps": ("application-x-executable-symbolic", _("Electron Apps"),
-                      _("Chromium cache folders of Electron apps. Local Storage, IndexedDB, cookies and app data are never offered.")),
-    "Browsers": ("web-browser-symbolic", _("Browsers"),
-                 _("Browser caches only. History, cookies, sessions, passwords and profiles are never touched.")),
-    "Developer Caches": ("applications-engineering-symbolic", _("Developer Caches"),
-                         _("Package-manager and toolchain caches. The tool's own clean command is used when it is installed.")),
-    "User Caches": ("folder-symbolic", _("User Caches"),
-                    _("Thumbnails, shader and font caches, and other folders in ~/.cache.")),
-    "System": ("computer-symbolic", _("System"),
-               _("Root-level items, cleaned by the system helper after one password prompt.")),
-    "Docker": ("network-server-symbolic", _("Docker"),
-               _("Docker build cache, images, containers and volumes via the docker CLI. /var/lib/docker is never touched directly.")),
-    "Snaps & Flatpak": ("package-x-generic-symbolic", _("Snaps & Flatpak"),
-                        _("Disabled snap revisions and unused Flatpak runtimes.")),
-    "Trash & Desktop": ("user-trash-symbolic", _("Trash & Desktop"),
-                        _("Trash, session logs, recent-files list and desktop metadata.")),
+    "Code Editors": (
+        "text-editor-symbolic",
+        _("Code Editors"),
+        _(
+            "Caches of Cursor and the Visual Studio Code family. Settings, keybindings, snippets and the global state database are never touched."
+        ),
+    ),
+    "Electron Apps": (
+        "application-x-executable-symbolic",
+        _("Electron Apps"),
+        _("Chromium cache folders of Electron apps. Local Storage, IndexedDB, cookies and app data are never offered."),
+    ),
+    "Browsers": (
+        "web-browser-symbolic",
+        _("Browsers"),
+        _("Browser caches only. History, cookies, sessions, passwords and profiles are never touched."),
+    ),
+    "Developer Caches": (
+        "applications-engineering-symbolic",
+        _("Developer Caches"),
+        _("Package-manager and toolchain caches. The tool's own clean command is used when it is installed."),
+    ),
+    "User Caches": (
+        "folder-symbolic",
+        _("User Caches"),
+        _("Thumbnails, shader and font caches, and other folders in ~/.cache."),
+    ),
+    "System": (
+        "computer-symbolic",
+        _("System"),
+        _("Root-level items, cleaned by the system helper after one password prompt."),
+    ),
+    "Docker": (
+        "network-server-symbolic",
+        _("Docker"),
+        _(
+            "Docker build cache, images, containers and volumes via the docker CLI. /var/lib/docker is never touched directly."
+        ),
+    ),
+    "Snaps & Flatpak": (
+        "package-x-generic-symbolic",
+        _("Snaps & Flatpak"),
+        _("Disabled snap revisions and unused Flatpak runtimes."),
+    ),
+    "Trash & Desktop": (
+        "user-trash-symbolic",
+        _("Trash & Desktop"),
+        _("Trash, session logs, recent-files list and desktop metadata."),
+    ),
 }
-SIDEBAR = (["overview"] + list(CATEGORY_INFO) + ["downloads", "large", "junk"])
-FINDER_INFO = {"downloads": ("folder-download-symbolic", _("Downloads")),
-               "large": ("drive-harddisk-symbolic", _("Large Files")),
-               "junk": ("folder-templates-symbolic", _("Project Junk"))}
+SIDEBAR = ["overview"] + list(CATEGORY_INFO) + ["downloads", "large", "junk"]
+FINDER_INFO = {
+    "downloads": ("folder-download-symbolic", _("Downloads")),
+    "large": ("drive-harddisk-symbolic", _("Large Files")),
+    "junk": ("folder-templates-symbolic", _("Project Junk")),
+}
 
 
-TOAST_SETTLE_MS = 300   # libadwaita 1.1 crashes on a toast dismissed before its overlay has really shown it
+TOAST_SETTLE_MS = 300  # libadwaita 1.1 crashes on a toast dismissed before its overlay has really shown it
 
 
 class WorkerBudget:
@@ -75,7 +109,9 @@ class WorkerBudget:
 
 
 class MainWindow(Adw.ApplicationWindow):
-    def __init__(self, app: Adw.Application, config: ConfigStore, backend: Backend):
+    def __init__(
+        self, app: Adw.Application, config: ConfigStore, backend: Backend, update_source: UpdateSource | None = None
+    ):
         super().__init__(application=app, title=_("Headroom"))
         self.set_default_size(1150, 780)
         self.set_size_request(900, 600)
@@ -92,14 +128,19 @@ class MainWindow(Adw.ApplicationWindow):
 
         self._toast_head: Adw.Toast | None = None
         self._toast_settling = False
-        self._toast_live = False       # the overlay has had TOAST_SETTLE_MS to show the head toast
+        self._toast_live = False  # the overlay has had TOAST_SETTLE_MS to show the head toast
         self._toast_dismiss_asked = False
         self._toast_pending: list[Adw.Toast] = []
         self.toasts = Adw.ToastOverlay()
         self.set_content(self.toasts)
         outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         self.toasts.set_child(outer)
+        self.updater: UpdateController | None = (
+            UpdateController(self, update_source) if update_source is not None else None
+        )
         outer.append(self._build_header())
+        if self.updater is not None:
+            outer.append(self.updater.banner)
 
         self.leaflet = Adw.Leaflet(vexpand=True, can_navigate_back=True)
         self.leaflet.connect("notify::folded", self._on_folded)
@@ -136,6 +177,8 @@ class MainWindow(Adw.ApplicationWindow):
         outer.append(self._build_action_bar())
         self._install_actions()
         self.update_totals()
+        if self.updater is not None:
+            self.updater.start()
         if self.config.get("first_run"):
             self.config.set("first_run", False)
             self._save_config()
@@ -218,6 +261,8 @@ class MainWindow(Adw.ApplicationWindow):
         section = Gio.Menu()
         section.append(_("Keyboard Shortcuts"), "app.shortcuts")
         section.append(_("Help"), "app.help")
+        if self.updater is not None:
+            section.append(_("Check for Updates"), "win.check-updates")
         section.append(_("About Headroom"), "app.about")
         menu.append_section(None, section)
         mb = Gtk.MenuButton(icon_name="open-menu-symbolic", menu_model=menu)
@@ -267,6 +312,7 @@ class MainWindow(Adw.ApplicationWindow):
             self.sidebar.append(row)
             self.sidebar_sizes[key] = size
             self.sidebar_rows[key] = row
+
         def header(row, before):
             if before is not None and row.page in ("Code Editors", "downloads"):
                 if row.get_header() is None:
@@ -276,6 +322,7 @@ class MainWindow(Adw.ApplicationWindow):
                     row.set_header(sep)
             else:
                 row.set_header(None)
+
         self.sidebar.set_header_func(header)
         self.sidebar.connect("row-activated", lambda _lb, row: self.show_page(row.page))
         self.sidebar.select_row(self.sidebar_rows["overview"])
@@ -302,9 +349,11 @@ class MainWindow(Adw.ApplicationWindow):
         return bar
 
     def _install_actions(self) -> None:
-        for name, cb in (("view-log", lambda *_a: self.view_log(None)),
-                         ("undo-trash", lambda *_a: self.undo_trash()),
-                         ("scan", lambda *_a: self.start_scan())):
+        for name, cb in (
+            ("view-log", lambda *_a: self.view_log(None)),
+            ("undo-trash", lambda *_a: self.undo_trash()),
+            ("scan", lambda *_a: self.start_scan()),
+        ):
             act = Gio.SimpleAction.new(name, None)
             act.connect("activate", cb)
             self.add_action(act)
@@ -314,6 +363,7 @@ class MainWindow(Adw.ApplicationWindow):
         """Open (or raise) the Help window on *topic_id*, or on the topic for the current page."""
         from ...domain.help import topic_for_page
         from .help_window import HelpWindow
+
         topic_id = topic_id or topic_for_page(self.content.get_visible_child_name())
         win = self._help_window
         if win is None:
@@ -343,8 +393,7 @@ class MainWindow(Adw.ApplicationWindow):
             self.finders[key].start()
 
     def _on_folded(self, *_a) -> None:
-        self.back_btn.set_visible(self.leaflet.get_folded()
-                                  and self.leaflet.get_visible_child() is self.content)
+        self.back_btn.set_visible(self.leaflet.get_folded() and self.leaflet.get_visible_child() is self.content)
 
     # ---------------------------------------------------------------- selection
     def visible_result(self, r: ScanResult) -> bool:
@@ -370,13 +419,18 @@ class MainWindow(Adw.ApplicationWindow):
         sel = self.selected_results()
         size = self.session.selected_size()
         verb = _("Would free") if self.config["dry_run"] else _("Selected")
-        self.total_label.set_label(ngettext("{verb}: {n} item · {size}", "{verb}: {n} items · {size}",
-                                            len(sel)).format(verb=verb, n=len(sel), size=fmt_size(size)))
+        self.total_label.set_label(
+            ngettext("{verb}: {n} item · {size}", "{verb}: {n} items · {size}", len(sel)).format(
+                verb=verb, n=len(sel), size=fmt_size(size)
+            )
+        )
         busy = self.scanning or self.cleaning
         self.clean_btn.set_sensitive(bool(sel) and not busy)
         self.preview_btn.set_sensitive(bool(sel) and not busy)
         self.select_none_btn.set_sensitive(bool(sel) and not self.cleaning)
         self.scan_btn.set_sensitive(not self.cleaning)
+        if self.updater is not None:
+            self.updater.refresh()
         self.scan_btn.set_label(_("Stop") if self.scanning else _("Scan"))
         self.clean_btn.set_label(_("Simulate…") if self.config["dry_run"] else _("Clean…"))
         for cat, page in self.pages.items():
@@ -404,10 +458,12 @@ class MainWindow(Adw.ApplicationWindow):
                 fn()
             except Exception as exc:  # never lose a worker error silently
                 import traceback
+
                 traceback.print_exc()
                 idle(show_error, self, _("Unexpected error"), str(exc))
             finally:
                 self.budget.release(slots)
+
         self.executor.submit(wrapped)
 
     def start_scan(self) -> None:
@@ -427,18 +483,23 @@ class MainWindow(Adw.ApplicationWindow):
             def progress(label, n, total):
                 if throttle.ready(n == total):
                     idle(self._on_scan_progress, label, n, total)
+
             # this coordinator already holds one budget slot (submitted budgeted); the pool takes
             # up to 3 more, so coordinator + pool never exceed the 4-worker budget
             workers = self.budget.acquire(3)
             try:
-                self.session.run_scan(settings, cancel,
-                                      on_registry=lambda reg: idle(self._on_registry, reg),
-                                      on_cleaner=lambda c, results, running: idle(self._on_cleaner, c, results,
-                                                                                   running),
-                                      progress=progress, max_workers=workers)
+                self.session.run_scan(
+                    settings,
+                    cancel,
+                    on_registry=lambda reg: idle(self._on_registry, reg),
+                    on_cleaner=lambda c, results, running: idle(self._on_cleaner, c, results, running),
+                    progress=progress,
+                    max_workers=workers,
+                )
             finally:
                 self.budget.release(workers)
             idle(self._on_scan_done, cancel.is_set())
+
         self.submit(work)
 
     def _on_registry(self, reg: RegistryView) -> None:
@@ -468,8 +529,9 @@ class MainWindow(Adw.ApplicationWindow):
         self.overview.update(list(self.results.values()))
         self.update_totals()
         total = sum(p.total for p in self.pages.values())
-        self.toast(_("Scan stopped") if cancelled else
-                   _("Scan complete: {size} reclaimable").format(size=fmt_size(total)))
+        self.toast(
+            _("Scan stopped") if cancelled else _("Scan complete: {size} reclaimable").format(size=fmt_size(total))
+        )
 
     def refresh_visibility(self) -> None:
         self.session.drop_hidden_selection()
@@ -489,6 +551,7 @@ class MainWindow(Adw.ApplicationWindow):
                 idle(self.toast, str(exc))
                 return
             idle(self._on_root_sizes, sizes, values)
+
         self.submit(work)
 
     def _on_root_sizes(self, sizes: dict[str, int], values: dict[str, Any]) -> None:
@@ -509,6 +572,7 @@ class MainWindow(Adw.ApplicationWindow):
                 self._guard(results, then)
             elif choice == "skip":
                 then({k for k, _label in running})
+
         running_guard(self, [label for _k, label in running], on_result)
 
     def _build_plan(self, skip: set[str], *, with_excludes: bool = True) -> CleanPlan:
@@ -527,9 +591,11 @@ class MainWindow(Adw.ApplicationWindow):
                 self.session.save_preview_excludes(excluded)
                 self._save_config()
 
-            self._preview = PreviewDialog(self, plan, set(self.config["preview_excludes"]), closed,
-                                          on_clean=self._clean_from_preview)
+            self._preview = PreviewDialog(
+                self, plan, set(self.config["preview_excludes"]), closed, on_clean=self._clean_from_preview
+            )
             self._preview.present()
+
         self._guard(sel, go)
 
     def _clean_from_preview(self) -> None:
@@ -548,9 +614,14 @@ class MainWindow(Adw.ApplicationWindow):
         confirm_clean(self, plan, lambda: self.clean_plan(plan, rescan=True))
 
     # ------------------------------------------------------------------- clean
-    def clean_plan(self, plan: CleanPlan, policy: paths.SafetyPolicy | None = None,
-                   after: Callable[[CleanReport], None] | None = None, rescan: bool = False,
-                   permanent: bool = False) -> None:
+    def clean_plan(
+        self,
+        plan: CleanPlan,
+        policy: paths.SafetyPolicy | None = None,
+        after: Callable[[CleanReport], None] | None = None,
+        rescan: bool = False,
+        permanent: bool = False,
+    ) -> None:
         """Run an already-confirmed plan on a worker and show progress."""
         if not self.session.begin_clean():
             self.toast(_("Wait for the current scan to finish"))
@@ -566,10 +637,15 @@ class MainWindow(Adw.ApplicationWindow):
 
         def work():
             report = self.session.run_clean(
-                plan, use_policy, allow_permanent=allow, cancel=self.clean_cancel,
+                plan,
+                use_policy,
+                allow_permanent=allow,
+                cancel=self.clean_cancel,
                 progress=lambda done, total, cur: idle(self.progress.progress, done, total, cur),
-                on_item=lambda r: idle(self.progress.add_result, r))
+                on_item=lambda r: idle(self.progress.add_result, r),
+            )
             idle(self._on_clean_done, report, plan, after, rescan, use_policy)
+
         self.submit(work)
 
     def _on_clean_done(self, report: CleanReport, plan: CleanPlan, after, rescan: bool, policy) -> None:
@@ -593,11 +669,16 @@ class MainWindow(Adw.ApplicationWindow):
 
         def go():
             self.clean_plan(self.session.delete_instead_plan(entries), policy, after, permanent=True)
-        ask(self, ngettext("{n} item could not be moved to the Trash",
-                           "{n} items could not be moved to the Trash", len(entries)).format(n=len(entries)),
-            _("This happens on some removable drives. Delete {size} permanently instead?").format(
-                size=fmt_size(size)),
-            _("Delete Permanently"), go)
+
+        ask(
+            self,
+            ngettext(
+                "{n} item could not be moved to the Trash", "{n} items could not be moved to the Trash", len(entries)
+            ).format(n=len(entries)),
+            _("This happens on some removable drives. Delete {size} permanently instead?").format(size=fmt_size(size)),
+            _("Delete Permanently"),
+            go,
+        )
 
     def _rescan_cleaners(self, cleaner_ids: set[str]) -> None:
         settings = self.session.settings()
@@ -606,6 +687,7 @@ class MainWindow(Adw.ApplicationWindow):
             for c, results, running in self.session.run_rescan(cleaner_ids, settings):
                 idle(self._on_cleaner, c, results, running)
             idle(lambda: self.overview.update(list(self.results.values())))
+
         self.submit(work)
 
     def _leave_result(self) -> None:
@@ -621,17 +703,18 @@ class MainWindow(Adw.ApplicationWindow):
             if deleted_size == 0:
                 title = ngettext("Moved {n} item to Trash", "Moved {n} items to Trash", n).format(n=n)
             else:
-                title = ngettext("Freed {size}: {n} item moved to Trash, the rest deleted permanently",
-                                 "Freed {size}: {n} items moved to Trash, the rest deleted permanently",
-                                 n).format(size=fmt_size(report.freed), n=n)
+                title = ngettext(
+                    "Freed {size}: {n} item moved to Trash, the rest deleted permanently",
+                    "Freed {size}: {n} items moved to Trash, the rest deleted permanently",
+                    n,
+                ).format(size=fmt_size(report.freed), n=n)
             toast = Adw.Toast(title=esc(title))
             toast.set_button_label(_("Undo"))
             toast.set_action_name("win.undo-trash")
             toast.set_timeout(10)
             self._add_toast(toast)
         else:
-            self.toast(_("Freed {size} — permanent deletions cannot be undone").format(
-                size=fmt_size(report.freed)))
+            self.toast(_("Freed {size} — permanent deletions cannot be undone").format(size=fmt_size(report.freed)))
 
     def undo_trash(self) -> None:
         outcome = self.session.undo_trash()
@@ -696,7 +779,7 @@ class MainWindow(Adw.ApplicationWindow):
         if self._toast_live:
             self._toast_head.dismiss()
         else:
-            self._toast_dismiss_asked = True   # dismissing before the overlay has it is a CRITICAL / crash
+            self._toast_dismiss_asked = True  # dismissing before the overlay has it is a CRITICAL / crash
 
     def _save_config(self) -> None:
         try:
@@ -721,8 +804,7 @@ class MainWindow(Adw.ApplicationWindow):
 
     def view_log(self, path: str | None) -> None:
         path = path or latest_log()
-        win = Gtk.Window(transient_for=self, modal=False, title=_("Clean log"),
-                         default_width=900, default_height=560)
+        win = Gtk.Window(transient_for=self, modal=False, title=_("Clean log"), default_width=900, default_height=560)
         scroller = Gtk.ScrolledWindow()
         tv = Gtk.TextView(editable=False, monospace=True, wrap_mode=Gtk.WrapMode.WORD_CHAR)
         tv.add_css_class("log-view")
@@ -733,8 +815,10 @@ class MainWindow(Adw.ApplicationWindow):
             for rec in read_log(path):
                 what = rec.get("path") or " ".join(rec.get("argv") or []) or ""
                 err = f"  ! {rec['error']}" if rec.get("error") else ""
-                lines.append(f"{rec.get('ts', '')}  {rec.get('result', ''):8} {rec.get('option', ''):32} "
-                             f"{fmt_size(rec.get('bytes', 0)):>10}  {what}{err}")
+                lines.append(
+                    f"{rec.get('ts', '')}  {rec.get('result', ''):8} {rec.get('option', ''):32} "
+                    f"{fmt_size(rec.get('bytes', 0)):>10}  {what}{err}"
+                )
             text = "\n".join(lines)
         tv.get_buffer().set_text(text)
         scroller.set_child(tv)
@@ -748,5 +832,6 @@ class MainWindow(Adw.ApplicationWindow):
 
 
 def privileged_note() -> str:
-    return _("System items need the helper: install the .deb (or run `sudo make install-helper`) "
-             "to enable system cleaning.")
+    return _(
+        "System items need the helper: install the .deb (or run `sudo make install-helper`) to enable system cleaning."
+    )
