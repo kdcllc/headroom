@@ -19,8 +19,9 @@
     </ul>
   </description>
   <launchable type="desktop-id">io.github.kdcllc.Headroom.desktop</launchable>
-  <developer_name>kdcllc</developer_name>
-  <url type="homepage">https://github.com/kdcllc/headroom</url>
+  <developer_name>King David Consulting LLC</developer_name>
+  <url type="homepage">https://kdcllc.github.io/headroom/</url>
+  <url type="bugtracker">https://github.com/kdcllc/headroom/issues</url>
   <content_rating type="oars-1.1"/>
   <releases>
     <release version="0.2.0" date="2026-12-23">

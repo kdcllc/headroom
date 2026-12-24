@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from ..i18n import N_, _
 
 SITE_URL = "https://kdcllc.github.io/headroom/"
+DEVELOPER = "King David Consulting LLC"
 ISSUES_URL = "https://github.com/kdcllc/headroom/issues"
 
 
