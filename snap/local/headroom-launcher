@@ -1,0 +1,21 @@
+#!/bin/sh
+# Launcher for the Headroom snap (classic confinement): run the snap's own Python, PyGObject,
+# GTK 4 and libadwaita.
+# The cleaning tools Headroom runs (docker, apt, pkexec) get a fixed, filtered environment.
+# Host apps it opens (browser, file manager, Disk Usage Analyzer) get the host's values back:
+# each variable below is saved first as HEADROOM_HOST_<NAME> ("__unset__" when it had none)
+# and restored by headroom/interfaces/gtk/launch.py.
+set -eu
+: "${SNAP:?run through snap}"
+arch=x86_64-linux-gnu
+for name in GI_TYPELIB_PATH GSETTINGS_SCHEMA_DIR GDK_PIXBUF_MODULE_FILE GIO_MODULE_DIR XDG_DATA_DIRS; do
+    eval "value=\${$name-__unset__}"
+    export "HEADROOM_HOST_$name=$value"
+done
+export GI_TYPELIB_PATH="$SNAP/usr/lib/$arch/girepository-1.0"
+export GSETTINGS_SCHEMA_DIR="$SNAP/usr/share/glib-2.0/schemas"
+export GDK_PIXBUF_MODULE_FILE="$SNAP/usr/lib/$arch/gdk-pixbuf-2.0/2.10.0/loaders.cache"
+export GIO_MODULE_DIR="$SNAP/usr/lib/$arch/gio/modules"
+export XDG_DATA_DIRS="$SNAP/usr/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+# -I: ignore PYTHONPATH and the current directory; the package is found under the snap's prefix
+exec "$SNAP/usr/bin/python3" -I -m headroom "$@"

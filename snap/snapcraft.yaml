@@ -1,0 +1,97 @@
+name: headroom
+title: Headroom
+base: core22
+adopt-info: headroom
+license: GPL-3.0-or-later
+grade: stable
+# Classic: Headroom must read caches in hidden folders of $HOME, run the host's docker, apt,
+# journalctl and snap commands, and run its root helper through pkexec. Strict confinement
+# allows none of that. Publishing a classic snap needs a Snap Store review
+# (see docs/SNAP.md).
+confinement: classic
+compression: lzo
+website: https://kdcllc.github.io/headroom/
+source-code: https://github.com/kdcllc/headroom
+issues: https://github.com/kdcllc/headroom/issues
+contact: info@kingdavidconsulting.com
+architectures:
+  - build-on: [amd64]
+    build-for: [amd64]
+
+apps:
+  headroom:
+    command: usr/bin/headroom-launcher
+    desktop: usr/share/applications/io.github.kdcllc.Headroom.desktop
+    common-id: io.github.kdcllc.Headroom
+
+parts:
+  headroom:
+    plugin: dump
+    source: .
+    # summary, description and icon come from the AppStream metainfo
+    parse-info: [usr/share/metainfo/io.github.kdcllc.Headroom.metainfo.xml]
+    override-pull: |
+      craftctl default
+      craftctl set version="$(sed -n 's/^__version__ = "\(.*\)"/\1/p' headroom/__init__.py)"
+    organize:
+      headroom: usr/lib/python3/dist-packages/headroom
+      data/cleaners: usr/share/headroom/cleaners
+      helper/headroom-helper: usr/libexec/headroom/headroom-helper
+      snap/local/headroom-launcher: usr/bin/headroom-launcher
+      data/io.github.kdcllc.Headroom.desktop: usr/share/applications/io.github.kdcllc.Headroom.desktop
+      data/io.github.kdcllc.Headroom.metainfo.xml: usr/share/metainfo/io.github.kdcllc.Headroom.metainfo.xml
+      data/io.github.kdcllc.Headroom.svg: usr/share/icons/hicolor/scalable/apps/io.github.kdcllc.Headroom.svg
+    stage:
+      - usr/lib/python3/dist-packages/headroom
+      - usr/share/headroom
+      - usr/libexec/headroom
+      - usr/bin/headroom-launcher
+      - usr/share/applications/io.github.kdcllc.Headroom.desktop
+      - usr/share/metainfo/io.github.kdcllc.Headroom.metainfo.xml
+      - usr/share/icons/hicolor/scalable/apps/io.github.kdcllc.Headroom.svg
+      - -usr/lib/python3/dist-packages/headroom/**/__pycache__
+    # organize runs after this scriptlet, so it edits the files at their source paths
+    override-build: |
+      craftctl default
+      # the desktop file points at the snap's icon file; snapd rewrites Exec for the app
+      sed -i 's|^Icon=.*|Icon=${SNAP}/usr/share/icons/hicolor/scalable/apps/io.github.kdcllc.Headroom.svg|' \
+        "$CRAFT_PART_INSTALL/data/io.github.kdcllc.Headroom.desktop"
+      chmod 0755 "$CRAFT_PART_INSTALL/helper/headroom-helper" "$CRAFT_PART_INSTALL/snap/local/headroom-launcher"
+
+  # Python 3.10, PyGObject, GTK 4.6 and libadwaita 1.1 from the Ubuntu 22.04 archive, so the
+  # snap runs the same stack Headroom is tested on, whatever the host has installed.
+  # enable-patchelf points every staged binary and library at the core22 base and the snap's
+  # own libraries, so no LD_LIBRARY_PATH is needed (and none leaks into host tools).
+  runtime:
+    plugin: nil
+    build-attributes: [enable-patchelf]
+    build-packages:
+      - libglib2.0-bin           # glib-compile-schemas
+      - libgdk-pixbuf-2.0-0      # gdk-pixbuf-query-loaders (not on PATH)
+      - librsvg2-common          # lets the query load the SVG loader it lists
+      - shared-mime-info         # update-mime-database
+    stage-packages:
+      - python3
+      - python3-gi
+      - gir1.2-gtk-4.0
+      - gir1.2-adw-1
+      - libadwaita-1-0
+      - libgtk-4-1
+      - libgtk-4-common
+      - librsvg2-common
+      - libgdk-pixbuf-2.0-0
+      - gsettings-desktop-schemas
+      - dconf-gsettings-backend
+      - shared-mime-info
+      - hicolor-icon-theme
+      - adwaita-icon-theme
+    override-prime: |
+      craftctl default
+      glib-compile-schemas usr/share/glib-2.0/schemas
+      loaders=usr/lib/x86_64-linux-gnu/gdk-pixbuf-2.0/2.10.0
+      GDK_PIXBUF_MODULEDIR="$PWD/$loaders/loaders" \
+        /usr/lib/x86_64-linux-gnu/gdk-pixbuf-2.0/gdk-pixbuf-query-loaders \
+        | sed "s|$PWD/|/snap/headroom/current/|" > "$loaders/loaders.cache"
+      # the app icon and Adwaita's symbolic icons are SVG: fail the build without the loader
+      grep -q 'svg' "$loaders/loaders.cache"
+      update-mime-database usr/share/mime

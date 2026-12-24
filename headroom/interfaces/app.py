@@ -73,13 +73,16 @@ class HeadroomApplication(Adw.Application):
             dlg.connect("response", lambda d, _r: self.quit())
             dlg.present()
             return
+        from ..infrastructure import packaging
         from ..infrastructure.backend import SystemBackend
         from ..infrastructure.updates import GitHubUpdateSource
         from .gtk.window import MainWindow
 
         if self.config is None:
             self.config = Config.load()
-        self.window = MainWindow(self, self.config, SystemBackend(), GitHubUpdateSource())  # composition root
+        # snaps are updated by snapd from the Snap Store: no GitHub check, banner or menu entry
+        updates = None if packaging.in_snap() else GitHubUpdateSource()
+        self.window = MainWindow(self, self.config, SystemBackend(), updates)  # composition root
         self.window.connect("close-request", self._on_close)
         self.window.present()
 

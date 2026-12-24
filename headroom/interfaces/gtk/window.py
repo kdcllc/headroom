@@ -17,6 +17,7 @@ from ...domain.errors import HelperError
 from ...domain.models import CleanPlan, CleanReport, ScanResult
 from ...i18n import _, ngettext
 from ...infrastructure.log import latest_log, read_log
+from . import launch
 from .category_view import CategoryPage
 from .confirm import ask, confirm_clean, running_guard
 from .largefiles_view import FinderPage
@@ -792,7 +793,7 @@ class MainWindow(Adw.ApplicationWindow):
 
     def launch(self, argv: list[str]) -> None:
         try:
-            Gio.Subprocess.new(argv, Gio.SubprocessFlags.NONE)
+            launch.spawn(argv)
         except GLib.Error as exc:
             show_error(self, _("Could not start {app}").format(app=argv[0]), exc.message)
 

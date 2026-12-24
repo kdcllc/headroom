@@ -20,7 +20,7 @@ from typing import Any, cast
 from ..domain import paths
 from ..domain.models import GROUP_BY, METHODS, MODES, RATINGS, CleanerDef, Option, RunningSpec, Target
 from ..i18n import _
-from . import commands, selectors
+from . import commands, packaging, selectors
 from .config import DEFAULTS as CONFIG_DEFAULTS
 
 CATEGORIES = [
@@ -86,6 +86,7 @@ def default_data_dir() -> str:
     for cand in (
         os.path.join(here, "data", "cleaners"),
         os.path.join(os.path.dirname(here), "data", "cleaners"),
+        os.path.join(packaging.share_dir(), "headroom", "cleaners"),  # .deb or snap install
         "/usr/share/headroom/cleaners",
     ):
         if os.path.isdir(cand):

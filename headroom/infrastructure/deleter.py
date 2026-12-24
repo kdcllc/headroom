@@ -626,7 +626,7 @@ class Deleter:
                     self._log(
                         it.result.option.id,
                         "dry-run",
-                        argv=["pkexec", privileged.HELPER_PATH, "--plan-stdin"],
+                        argv=["pkexec", privileged.helper_path(), "--plan-stdin"],
                         action=a,
                         bytes_=it.size,
                     )

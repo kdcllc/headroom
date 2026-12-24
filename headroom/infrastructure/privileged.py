@@ -14,17 +14,26 @@ from typing import Any
 
 from ..domain.errors import AuthCancelled, HelperError
 from ..i18n import N_
+from . import packaging
 
 HELPER_PATH = "/usr/libexec/headroom/headroom-helper"
+SNAP_HELPER = "usr/libexec/headroom/headroom-helper"  # below the snap root
 PKEXEC = "/usr/bin/pkexec"
 TIMEOUT = 3600
 
 
-def helper_installed(path: str = HELPER_PATH) -> bool:
+def helper_path() -> str:
+    """The helper pkexec runs: the .deb's fixed path, or the copy inside this snap."""
+    root = packaging.snap_root()
+    return os.path.join(root, SNAP_HELPER) if root else HELPER_PATH
+
+
+def helper_installed(path: str | None = None) -> bool:
     """True only for a root-owned helper that no other user can modify.
 
     We never pkexec a user-writable script (dev checkouts are refused).
     """
+    path = path or helper_path()
     try:
         st = os.stat(path)
     except OSError:
@@ -78,7 +87,7 @@ def _invoke(args: list[str], stdin: str | None) -> subprocess.CompletedProcess:
             env[k] = os.environ[k]
     try:
         cp = subprocess.run(
-            [PKEXEC, HELPER_PATH, *args],
+            [PKEXEC, helper_path(), *args],
             input=stdin,
             capture_output=True,
             text=True,

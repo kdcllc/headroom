@@ -18,3 +18,6 @@ _memory/loop/breaker-state.json
 _memory/loop/ledger.jsonl
 _memory/loop/attempts/
 design/.preflight-*
+
+# local snapcraft builds
+*.snap

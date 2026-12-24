@@ -14,6 +14,7 @@ from ...domain import paths, planner
 from ...i18n import _
 from ...infrastructure import largefiles
 from ...infrastructure.scanner import Cancelled
+from . import launch
 from .confirm import confirm_clean
 from .util import fmt_age, fmt_size, idle
 
@@ -22,11 +23,21 @@ if TYPE_CHECKING:
 
 MODES = {
     "downloads": (_("Downloads"), ""),  # description follows the user-file method (FinderPage.description)
-    "large": (_("Large Files"), _("Files in your large-file folders (Preferences) above the size threshold; "
-                                  "AppImages are always listed. "
-                                  "Other drives, the Trash and protected folders are skipped.")),
-    "junk": (_("Project Junk"), _("Rebuildable folders inside your projects: node_modules, Rust target, "
-                                  ".venv, build/dist, __pycache__ and similar, untouched for a while.")),
+    "large": (
+        _("Large Files"),
+        _(
+            "Files in your large-file folders (Preferences) above the size threshold; "
+            "AppImages are always listed. "
+            "Other drives, the Trash and protected folders are skipped."
+        ),
+    ),
+    "junk": (
+        _("Project Junk"),
+        _(
+            "Rebuildable folders inside your projects: node_modules, Rust target, "
+            ".venv, build/dist, __pycache__ and similar, untouched for a while."
+        ),
+    ),
 }
 
 QUICK_FILTERS = [
@@ -141,8 +152,10 @@ class FinderPage(Gtk.Box):
         if self.mode != "downloads":
             return MODES[self.mode][1]
         if self.primary_method() == "delete":
-            return _("Files in your Downloads folder. They are deleted permanently; "
-                     "turn on “Move user files to Trash” in Preferences to use the Trash instead.")
+            return _(
+                "Files in your Downloads folder. They are deleted permanently; "
+                "turn on “Move user files to Trash” in Preferences to use the Trash instead."
+            )
         return _("Files in your Downloads folder. They are moved to the Trash.")
 
     def refresh_description(self) -> None:
@@ -197,6 +210,7 @@ class FinderPage(Gtk.Box):
                 value = text(li.get_item().found)
                 li.get_child().set_label(value)
                 li.get_child().set_tooltip_text(value if mono else None)
+
             fac.connect("setup", s)
             fac.connect("bind", b)
             c = Gtk.ColumnViewColumn(title=title, factory=fac)
@@ -211,8 +225,13 @@ class FinderPage(Gtk.Box):
         size_col = col(_("Size"), lambda f: fmt_size(f.size), lambda f: f.size, xalign=1)
         col(_("Modified"), lambda f: fmt_age(f.mtime), lambda f: f.mtime)
         col(_("Type"), type_text, lambda f: f.category)
-        col(_("Folder"), lambda f: os.path.dirname(f.path).replace(home, "~", 1),
-            lambda f: f.path, expand=True, mono=True)
+        col(
+            _("Folder"),
+            lambda f: os.path.dirname(f.path).replace(home, "~", 1),
+            lambda f: f.path,
+            expand=True,
+            mono=True,
+        )
         self.view.sort_by_column(size_col, Gtk.SortType.DESCENDING)
 
     # -- search ------------------------------------------------------------------
@@ -245,16 +264,19 @@ class FinderPage(Gtk.Box):
         def work():
             try:
                 if self.mode == "large":
-                    found = largefiles.find_large_files(self.roots, threshold, self.policy, cancel=cancel,
-                                                        progress=progress, excluded=excluded)
+                    found = largefiles.find_large_files(
+                        self.roots, threshold, self.policy, cancel=cancel, progress=progress, excluded=excluded
+                    )
                 elif self.mode == "junk":
-                    found = largefiles.find_project_junk(self.roots, self.policy, min_age_days=junk_days,
-                                                         cancel=cancel, progress=progress)
+                    found = largefiles.find_project_junk(
+                        self.roots, self.policy, min_age_days=junk_days, cancel=cancel, progress=progress
+                    )
                 else:
                     found = largefiles.list_downloads(self.policy, cancel=cancel)
             except Cancelled:
                 found = None
             idle(self._done, found)
+
         self.window.submit(work)
 
     def _done(self, found) -> None:
@@ -292,7 +314,9 @@ class FinderPage(Gtk.Box):
         sel = self.checked()
         total = sum(f.size for f in self.found)
         if sel:
-            self.status.set_label(_("{n} selected · {size}").format(n=len(sel), size=fmt_size(sum(f.size for f in sel))))
+            self.status.set_label(
+                _("{n} selected · {size}").format(n=len(sel), size=fmt_size(sum(f.size for f in sel)))
+            )
         elif self.found:
             self.status.set_label(_("{n} found · {size}").format(n=len(self.found), size=fmt_size(total)))
         else:
@@ -313,7 +337,7 @@ class FinderPage(Gtk.Box):
         sel = self.checked()
         if sel:
             uri = Gio.File.new_for_path(os.path.dirname(sel[0].path)).get_uri()
-            Gio.AppInfo.launch_default_for_uri(uri, None)
+            launch.open_uri(self, uri)
 
     def _baobab(self) -> None:
         sel = self.checked()
@@ -326,13 +350,16 @@ class FinderPage(Gtk.Box):
             return
         results = largefiles.to_results(sel, method, MODES[self.mode][0])
         permanent = method == "delete"
-        plan = planner.build_plan(results, dry_run=self.window.config["dry_run"],
-                                  user_file_method=self.window.config["user_file_method"],
-                                  permanent=permanent)
+        plan = planner.build_plan(
+            results,
+            dry_run=self.window.config["dry_run"],
+            user_file_method=self.window.config["user_file_method"],
+            permanent=permanent,
+        )
 
         def run() -> None:
-            self.window.clean_plan(plan, policy=self.policy, after=self._after_clean,
-                                   permanent=permanent)
+            self.window.clean_plan(plan, policy=self.policy, after=self._after_clean, permanent=permanent)
+
         if permanent:
             self.window._dismiss_toasts()
             confirm_clean(self.window, plan, run)  # explicit, confirmed permanent delete

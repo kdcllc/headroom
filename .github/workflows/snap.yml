@@ -1,0 +1,139 @@
+name: Snap
+
+# Builds the classic snap, installs it on the runner and smoke-tests it headless (temporary
+# HOME, xvfb). release.yml reuses this workflow to stamp the release version, attach the
+# .snap to the GitHub release and publish it to the Snap Store's edge channel.
+on:
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      ref:
+        description: Commit to build
+        type: string
+        required: false
+        default: ""
+      version:
+        description: Version to stamp (release builds); empty keeps headroom/__init__.py
+        type: string
+        required: false
+        default: ""
+      tag:
+        description: GitHub release tag to attach the .snap to; empty attaches nothing
+        type: string
+        required: false
+        default: ""
+    secrets:
+      SNAPCRAFT_STORE_CREDENTIALS:
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+
+      - name: Stamp version
+        if: inputs.version != ''
+        env:
+          VERSION: ${{ inputs.version }}
+        run: scripts/set-version.sh "$VERSION" "Snap build."
+
+      - uses: snapcore/action-build@v1
+        id: build
+
+      - name: Install the snap (local file, classic) and the host tools the smoke tests need
+        env:
+          SNAP_FILE: ${{ steps.build.outputs.snap }}
+        run: |
+          sudo snap install --classic --dangerous "$SNAP_FILE"
+          sudo apt-get update && sudo apt-get install -y policykit-1 xvfb dbus
+
+      - name: Smoke test the snap's Python, GTK and Headroom stack
+        run: |
+          home=$(mktemp -d)
+          HOME="$home" snap run --shell headroom -c '
+            set -eu
+            export GI_TYPELIB_PATH="$SNAP/usr/lib/x86_64-linux-gnu/girepository-1.0"
+            exec "$SNAP/usr/bin/python3" -I - <<"EOF"
+          import gi
+          gi.require_version("Gtk", "4.0")
+          gi.require_version("Adw", "1")
+          from gi.repository import Adw, Gtk
+          from headroom.infrastructure import packaging, privileged, registry
+          print("gtk", Gtk.get_major_version(), Gtk.get_minor_version(), "adw", Adw.get_major_version(), Adw.get_minor_version())
+          root = packaging.snap_root()
+          assert root and root.startswith("/snap/headroom/"), root
+          assert privileged.helper_path().startswith(root + "/"), privileged.helper_path()
+          assert privileged.helper_installed(), "helper must be root-owned, not writable, with pkexec present"
+          data = registry.default_data_dir()
+          assert data.startswith(root + "/"), data
+          reg = registry.load_registry(data, custom_dir="", discover=False, strict=True)
+          print("cleaners", len(reg.cleaners), "options", len(reg.options()))
+          assert len(reg.cleaners) > 50
+          EOF'
+          rm -rf "$home"
+
+      - name: Smoke test the app window (headless, temporary HOME)
+        run: |
+          home=$(mktemp -d)
+          set +e
+          HOME="$home" HEADROOM_UPDATE_CHECK=0 timeout 20 dbus-run-session -- xvfb-run -a /snap/bin/headroom 2> err.txt
+          rc=$?
+          set -e
+          cat err.txt
+          rm -rf "$home"
+          # 124: still running when the timeout stopped it, i.e. the window came up and stayed up
+          test "$rc" -eq 124
+          ! grep -q "Traceback" err.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: headroom-snap
+          path: ${{ steps.build.outputs.snap }}
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: inputs.tag != ''
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write # attach the .snap to the release
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: headroom-snap
+
+      - name: Find the .snap
+        id: file
+        run: echo "snap=$(ls ./*.snap | head -n1)" >> "$GITHUB_OUTPUT"
+
+      - name: Attach the .snap to the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: gh release upload "$TAG" ./*.snap --repo "$GITHUB_REPOSITORY" --clobber
+
+      - name: Check for Snap Store credentials
+        id: creds
+        env:
+          CREDS: ${{ secrets.SNAPCRAFT_STORE_CREDENTIALS }}
+        run: |
+          if [ -n "$CREDS" ]; then echo "present=true" >> "$GITHUB_OUTPUT"; else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::SNAPCRAFT_STORE_CREDENTIALS is not set; the snap was not published (see docs/SNAP.md)."
+          fi
+
+      - name: Publish to the Snap Store (edge)
+        if: steps.creds.outputs.present == 'true'
+        uses: snapcore/action-publish@v1
+        env:
+          SNAPCRAFT_STORE_CREDENTIALS: ${{ secrets.SNAPCRAFT_STORE_CREDENTIALS }}
+        with:
+          snap: ${{ steps.file.outputs.snap }}
+          release: edge
